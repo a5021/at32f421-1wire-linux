@@ -1,5 +1,7 @@
 # at32f421-1wire-linux
 
+**Hardware and firmware:** [a5021/at32f421-1wire](https://github.com/a5021/at32f421-1wire)
+
 Linux support for the **AT32F421 1-Wire-to-I2C bridge**.
 
 The bridge is a small board that owns a 1-Wire bus and exposes it over I2C at
@@ -170,12 +172,11 @@ latest results in [`docs/hil-results-20261205.md`](docs/hil-results-20261205.md)
   latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.
 - The bridge tracks up to 16 devices.
 
-## Firmware
+## Related repository
 
-The matching firmware is in
-[`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire), branch
-`main` (release `v0.8.0`). It implements the register map, the autonomous
-manager and the raw mailbox used by this driver.
+Hardware, firmware and bench tools live in
+[`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
+This driver targets firmware `v0.8.0` (register map `0x08`).
 
 ## License
 
