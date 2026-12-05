@@ -61,7 +61,7 @@ sigrok's USB startup and missed the short `i2cget` bursts.  A continuous load
 captured the bus correctly.
 
 Setting `bridge/speed=400` changes only the bridge slave timing register; the
-RK3566 controller stays at its DT clock.  A real 400 kHz run used a test
+RK3568 controller stays at its DT clock.  A real 400 kHz run used a test
 overlay (`tests/hil/overlays/at32f421-400k.dts`,
 `clock-frequency = <400000>` on `/i2c@fe5c0000`) and a reboot.
 
@@ -132,7 +132,7 @@ and `L04` FUSE restart all PASS.
 
 ## Notes / gaps
 
-- The RK3566 host bus runs at 100 kHz by default.  With a 400 kHz DT overlay
+- The RK3568 host bus runs at 100 kHz by default.  With a 400 kHz DT overlay
   it runs at 363.6 kHz, but long map reads fail ~36 % on the current wiring;
   keep 100 kHz until the bus has 2.2 kΩ pull-ups.
 - DS2431 writes remain out of scope (FUSE read-only, raw ioctl experimental).

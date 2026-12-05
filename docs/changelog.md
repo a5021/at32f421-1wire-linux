@@ -79,7 +79,7 @@
   state/raw ~50 ms, cached EEPROM < 1 ms.
 - Logic analyzer: I2C 100 kHz measured 10 µs period; 1-Wire reset 480.5 µs,
   presence 157 µs, write-0 60.2 µs, write-1/read 5.5 µs.
-- 400 kHz experiment with a DT overlay: the RK3566 produces 363.6 kHz.
+- 400 kHz experiment with a DT overlay: the RK3568 produces 363.6 kHz.
   Single-byte reads are clean, but 73/200 256-byte map reads fail (36.5 %),
   the probe fails intermittently and concurrent readers see I/O errors.
   Current wiring/pull-ups are not good enough; reverted to 100 kHz.  The test
