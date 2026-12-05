@@ -20,19 +20,20 @@ the stable driver here uses the published snapshot instead.
 
 ## Architecture
 
-```
-                     I2C (0x42)
-  bridge manager  <-------------->  at32f421_w1  --->  sysfs (temps/raw/...)
-  (autonomous)         map          /sys/bus/i2c/devices/3-0042
-                                            |
-                                         1wirefs
-                                            |
-                                      /run/1wire
-```
+![Architecture: 1-Wire devices, AT32F421 bridge, Linux driver and 1wirefs](docs/architecture.svg)
 
 The autonomous manager is intentionally left running: it performs the
-parasite-power conversions and keeps the snapshot fresh.  The driver only
-reads the published map, so it cannot race a 1-Wire transaction.
+parasite-power conversions and keeps the 256-byte snapshot fresh.  The driver
+only reads the published map, so it cannot race a 1-Wire transaction.
+
+There are two paths into the bridge:
+
+- **Snapshot path** (solid): the manager publishes the map, `at32f421_w1`
+  reads it in 32-byte frames with CRC16 retries, and `1wirefs` turns it into
+  temperatures and the bridge control files.
+- **Raw mailbox path** (dashed): DS2431 windows, DS2413 writes and
+  `AT32_IOC_RAW_XFER` use short raw transactions; the bridge reinitialises its
+  1-Wire engine when the transaction finishes.
 
 ## Requirements
 
