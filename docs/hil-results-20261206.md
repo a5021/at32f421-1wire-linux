@@ -58,9 +58,29 @@ direct-I2C tests.
 - all 36 HIL checks pass;
 - 1000/1000 map reads, 0 failures.
 
-Actual SCL remains 363.6 kHz at the 400 kHz DT setting: the RK3568 divider
-does not reach exactly 400 kHz, but it is inside Fast-mode and is now
-reliable.  The RP2040 reference ran at 400 kHz; the bridge handled both.
+## Exact 400 kHz
+
+A 400 kHz DT request produces 363.6 kHz measured; 401 kHz and 375 kHz
+requests still produce 363.6 kHz.  This is the controller/bridge overhead,
+not the data-integrity bug above.
+
+The RP2040 tester calibrated around the same overhead: it requested 440 kHz
+to measure 400 kHz.  The same works on the RK3568:
+
+```
+clock-frequency = <440000>
+SCL: high 1.000 us, low 1.500 us, period 2.500 us -> 400.0 kHz
+```
+
+With the split-read driver and the 440 kHz DT request:
+
+- all 36 HIL checks pass;
+- 1000/1000 256-byte map reads, 0 failures;
+- `health=0x10 err_bus=0`.
+
+So **400.0 kHz measured is achievable**; use `clock-frequency = <440000>` in
+the 400 kHz overlay.  A direct 400000 request is not enough because of the
+clock-stretching/overhead.
 
 ## Reproduce
 

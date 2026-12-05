@@ -11,8 +11,9 @@
 - `tests/hil/hil.py` uses the same split form for direct-I2C tests.
 - 400 kHz overlay: 36/36 HIL checks, 1000/1000 map reads, `err_bus=0`.
 - 100 kHz regression: 36/36 HIL checks.
-- Actual SCL at the 400 kHz setting is 363.6 kHz (RK3568 divider), still
-  Fast-mode.  See `docs/hil-results-20261206.md`.
+- Exact 400 kHz: the overlay requests 440 kHz nominal, which measures
+  400.0 kHz on the wire (the same calibration the RP2040 tester used).
+- See `docs/hil-results-20261206.md`.
 
 ## 2026-12-05
 

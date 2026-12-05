@@ -81,8 +81,9 @@ read stability.  Run it after stopping `1wirefs` and unbinding the i2c client.
 - Absolute SCL timing comes from the logic analyzer, not from the tester.
 - The RK3568 host bus is 100 kHz by default.  `bridge/speed=400` changes the
   bridge slave timing, not the host clock.  400 kHz mode uses
-  `overlays/at32f421-400k.dts` (DT `clock-frequency = <400000>`) and a
-  reboot; the RK3568 divider produces about 363.6 kHz actual.
+  `overlays/at32f421-400k.dts` (DT `clock-frequency = <440000>`) and a
+  reboot; the measured SCL is 400.0 kHz.  A direct 400000 request measures
+  363.6 kHz because of the controller/bridge clock-stretching overhead.
 - The driver splits register reads into a separate pointer write and read.
   The RK3x kernel driver's combined write/read mode corrupts the last data
   bits at 363 kHz; the split form is clean (0/1000 map reads).

@@ -58,8 +58,9 @@ There are two paths into the bridge:
 - The bridge on an enabled I2C bus. On the ROCK 3A it is on **I2C3**
   (header pins 3/5), enabled with the `rockchip-rk3566-i2c3-m0` overlay.
 - 100 kHz is the controller default. 400 kHz mode is available with the
-  `tests/hil/overlays/at32f421-400k.dts` overlay; on the RK3568 the divider
-  produces about 363.6 kHz actual, still within Fast-mode.
+  `tests/hil/overlays/at32f421-400k.dts` overlay; it requests 440 kHz nominal
+  so the measured SCL is 400.0 kHz (the same calibration the RP2040 tester
+  used).
 
 ## Install
 
@@ -166,10 +167,9 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 - DS2431 writes go through the firmware manager and the raw
   `AT32_IOC_DS2431_WRITE` ioctl, but are still experimental. FUSE exposes the
   EEPROM read-only.
-- 400 kHz mode runs the RK3568 at about 363.6 kHz (divider granularity), not
-  exactly 400 kHz. The driver reads registers with separate write and read
-  transfers because the RK3x combined mode corrupts the last data bits at
-  this speed.
+- 400 kHz mode measures 400.0 kHz on the wire with the 440 kHz DT request.
+  The driver reads registers with separate write and read transfers because
+  the RK3x combined mode corrupts the last data bits at this speed.
 - The DS2413 `state` file reports the raw hardware byte; on the bench the
   latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.
 - The bridge tracks up to 16 devices.
