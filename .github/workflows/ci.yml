@@ -17,7 +17,7 @@ jobs:
         run: make -C fuse
       - name: Check protocol against firmware
         run: |
-          git clone --depth 1 -b feature/raw-1wire-mailbox \
+          git clone --depth 1 -b main \
             https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
           if [ -f /tmp/fw/src/manager.h ]; then
             python3 scripts/check-protocol.py /tmp/fw/src/manager.h

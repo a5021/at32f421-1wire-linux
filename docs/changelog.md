@@ -3,7 +3,7 @@
 ## 2026-12-05
 
 ### Firmware dependency
-- `feature/raw-1wire-mailbox` in `a5021/at32f421-1wire`: register-map
+- `main` (`v0.8.0`) in `a5021/at32f421-1wire`: register-map
   `0x08`, raw 1-Wire mailbox (`REG_BANK`, reset/write/read/search/touch),
   `REG_CMD=6` software reset, pre-Convert strong pull-up for parasite
   DS18B20s.

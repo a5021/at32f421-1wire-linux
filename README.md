@@ -174,7 +174,7 @@ latest results in [`docs/hil-results-20261205.md`](docs/hil-results-20261205.md)
 
 The matching firmware is in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire), branch
-`feature/raw-1wire-mailbox`. It implements the register map, the autonomous
+`main` (release `v0.8.0`). It implements the register map, the autonomous
 manager and the raw mailbox used by this driver.
 
 ## License

@@ -2,7 +2,7 @@
 
 Target: ROCK 3A, Armbian 26.11.5 (noble), kernel
 `6.18.65-current-rockchip64`, bridge at I2C-3 `0x42`, firmware
-`feature/raw-1wire-mailbox` (`7e50921`), driver `tests/hil` branch.
+`7e50921`, merged to `main` as `v0.8.0`; driver `tests/hil` branch.
 
 ## Functional suite
 
