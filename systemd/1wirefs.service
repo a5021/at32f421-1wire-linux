@@ -1,0 +1,14 @@
+[Unit]
+Description=AT32F421 1-Wire filesystem (/run/1wire)
+After=at32f421-w1.service
+Requires=at32f421-w1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/1wirefs --bus 3 --addr 0x42 --mount /run/1wire --foreground --allow-other
+RuntimeDirectory=1wire
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

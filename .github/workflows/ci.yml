@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  fuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse3-dev pkg-config
+      - name: Build 1wirefs
+        run: make -C fuse
+      - name: Check protocol against firmware
+        run: |
+          git clone --depth 1 https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
+          if [ -f /tmp/fw/src/manager.h ]; then
+            python3 scripts/check-protocol.py /tmp/fw/src/manager.h
+          else
+            echo "firmware checkout unavailable; skipping cross-check"
+          fi

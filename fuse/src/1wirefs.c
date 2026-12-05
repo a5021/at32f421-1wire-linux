@@ -1,0 +1,739 @@
+// SPDX-License-Identifier: MIT
+/*
+ * 1wirefs - expose AT32F421 1-Wire devices as a mounted filesystem.
+ *
+ * Primary backend: the standard w1 sysfs tree created by the at32f421_w1
+ * kernel module (/sys/bus/w1/devices and /sys/bus/i2c/devices/<bus>-0042).
+ * Fallback: direct access to the bridge's published register map over
+ * /dev/i2c-N, read-only except for bridge control.
+ */
+
+#define FUSE_USE_VERSION 31
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <fuse3/fuse.h>
+#include <getopt.h>
+#include <linux/i2c-dev.h>
+#include <linux/i2c.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include "at32f421_regs.h"
+
+#define SYSFS_W1        "/sys/bus/w1/devices"
+#define SYSFS_I2C       "/sys/bus/i2c/devices"
+#define TEXT_SIZE       4096
+#define MAX_DEVICES     AT32_DEV_MAX
+
+struct options {
+	int bus;
+	int addr;
+	char *mount;
+	bool allow_other;
+	bool debug;
+};
+
+static struct options g_opt = {
+	.bus = 3,
+	.addr = AT32_I2C_ADDR,
+	.mount = (char *)"/run/1wire",
+};
+
+struct at32_map {
+	uint8_t data[AT32_MAP_SIZE];
+	bool valid;
+};
+
+static struct at32_map g_map;
+static int g_i2c_fd = -1;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+static int read_file_bin(const char *path, uint8_t *buf, size_t size, off_t off)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0)
+		return -errno;
+	n = pread(fd, buf, size, off);
+	close(fd);
+	if (n < 0)
+		return -errno;
+	return (int)n;
+}
+
+static int write_file_bin(const char *path, const uint8_t *buf, size_t size,
+			  off_t off)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0)
+		return -errno;
+	n = pwrite(fd, buf, size, off);
+	close(fd);
+	if (n < 0)
+		return -errno;
+	return (int)n;
+}
+
+static int copy_out(const char *text, size_t len, char *buf, size_t size,
+		    off_t off)
+{
+	if (off >= (off_t)len)
+		return 0;
+	if (off + (off_t)size > (off_t)len)
+		size = len - (size_t)off;
+	memcpy(buf, text + off, size);
+	return (int)size;
+}
+
+/* ------------------------------------------------------------------ */
+/* Direct I2C map fallback                                            */
+/* ------------------------------------------------------------------ */
+
+static int i2c_read_reg(uint8_t reg, uint8_t *buf, int len)
+{
+	struct i2c_msg msgs[2] = {
+		{ .addr = (uint16_t)g_opt.addr, .flags = 0, .len = 1, .buf = &reg },
+		{ .addr = (uint16_t)g_opt.addr, .flags = I2C_M_RD, .len = (uint16_t)len, .buf = buf },
+	};
+	struct i2c_rdwr_ioctl_data data = { .msgs = msgs, .nmsgs = 2 };
+
+	if (g_i2c_fd < 0)
+		return -ENODEV;
+	if (ioctl(g_i2c_fd, I2C_RDWR, &data) < 0)
+		return -errno;
+	return 0;
+}
+
+static int i2c_write_reg(uint8_t reg, const uint8_t *buf, int len)
+{
+	uint8_t tmp[1 + 64];
+	struct i2c_msg msg = {
+		.addr = (uint16_t)g_opt.addr,
+		.flags = 0,
+		.len = (uint16_t)(len + 1),
+		.buf = tmp,
+	};
+	struct i2c_rdwr_ioctl_data data = { .msgs = &msg, .nmsgs = 1 };
+
+	if (g_i2c_fd < 0)
+		return -ENODEV;
+	if (len < 0 || len > 64)
+		return -EINVAL;
+	tmp[0] = reg;
+	if (len)
+		memcpy(&tmp[1], buf, len);
+	if (ioctl(g_i2c_fd, I2C_RDWR, &data) < 0)
+		return -errno;
+	return 0;
+}
+
+static bool map_refresh(void)
+{
+	uint8_t map[AT32_MAP_SIZE];
+	uint16_t crc;
+
+	if (i2c_read_reg(0, map, sizeof(map)))
+		return false;
+	if (map[REG_MAGIC] != 0x5A || map[REG_VERSION] < AT32_MAP_VERSION)
+		return false;
+	crc = at32_crc16_ccitt(map, sizeof(map));
+	if (map[REG_MAP_CRC_L] != (uint8_t)(crc & 0xFF) ||
+	    map[REG_MAP_CRC_H] != (uint8_t)(crc >> 8))
+		return false;
+	memcpy(g_map.data, map, sizeof(map));
+	g_map.valid = true;
+	return true;
+}
+
+static bool bridge_sysfs_present(void)
+{
+	char path[128];
+	struct stat st;
+
+	snprintf(path, sizeof(path), "%s/%d-%04x", SYSFS_I2C, g_opt.bus,
+		 g_opt.addr);
+	return stat(path, &st) == 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Path resolution                                                     */
+/* ------------------------------------------------------------------ */
+
+enum node_kind {
+	NODE_NONE = 0,
+	NODE_ROOT,
+	NODE_BRIDGE,
+	NODE_DEVICES,
+	NODE_DEVICE,
+	NODE_FILE,
+};
+
+struct resolved {
+	enum node_kind kind;
+	char syspath[256];
+	char name[64];
+	bool writable;
+	size_t size;
+	uint8_t family;
+};
+
+static bool is_dir_device(const char *name)
+{
+	return (strncmp(name, "28-", 3) == 0 ||
+		strncmp(name, "2d-", 3) == 0 ||
+		strncmp(name, "3a-", 3) == 0);
+}
+
+static void sysfs_device_path(char *out, size_t size, const char *id,
+			      const char *file)
+{
+	snprintf(out, size, "%s/%s/%s", SYSFS_W1, id, file);
+}
+
+static int resolve(const char *path, struct resolved *r)
+{
+	char tmp[256];
+	char *p;
+	char *save = NULL;
+
+	memset(r, 0, sizeof(*r));
+	if (!strcmp(path, "/")) {
+		r->kind = NODE_ROOT;
+		return 0;
+	}
+
+	strncpy(tmp, path, sizeof(tmp) - 1);
+	tmp[sizeof(tmp) - 1] = '\0';
+	p = strtok_r(tmp, "/", &save);
+	if (!p)
+		return -ENOENT;
+
+	if (!strcmp(p, "bridge")) {
+		char *file = strtok_r(NULL, "/", &save);
+
+		if (!file) {
+			r->kind = NODE_BRIDGE;
+			return 0;
+		}
+		if (strtok_r(NULL, "/", &save))
+			return -ENOENT;
+		r->kind = NODE_FILE;
+		snprintf(r->name, sizeof(r->name), "%s", file);
+		if (bridge_sysfs_present())
+			snprintf(r->syspath, sizeof(r->syspath), "%s/%d-%04x/%s",
+				 SYSFS_I2C, g_opt.bus, g_opt.addr, file);
+		if (!strcmp(file, "raw"))
+			r->size = AT32_MAP_SIZE;
+		else
+			r->size = TEXT_SIZE;
+		r->writable = (!strcmp(file, "speed") || !strcmp(file, "rtc") ||
+			       !strcmp(file, "rescan"));
+		return 0;
+	}
+
+	if (!strcmp(p, "devices")) {
+		char *id = strtok_r(NULL, "/", &save);
+
+		if (!id) {
+			r->kind = NODE_DEVICES;
+			return 0;
+		}
+		if (!is_dir_device(id))
+			return -ENOENT;
+		strncpy(r->name, id, sizeof(r->name) - 1);
+		r->family = (uint8_t)strtoul(id, NULL, 16);
+		char *file = strtok_r(NULL, "/", &save);
+
+		if (!file) {
+			r->kind = NODE_DEVICE;
+			return 0;
+		}
+		if (strtok_r(NULL, "/", &save))
+			return -ENOENT;
+		r->kind = NODE_FILE;
+		snprintf(r->name, sizeof(r->name), "%s", file);
+
+		if (!strcmp(file, "id") || !strcmp(file, "family")) {
+			r->size = 64;
+			return 0;
+		}
+		if (r->family == AT32_FAMILY_DS18B20) {
+			if (!strcmp(file, "temperature") || !strcmp(file, "w1_slave")) {
+				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
+				r->size = TEXT_SIZE;
+				return 0;
+			}
+		} else if (r->family == AT32_FAMILY_DS2431) {
+			if (!strcmp(file, "eeprom")) {
+				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
+				r->size = 128;
+				r->writable = true;
+				return 0;
+			}
+		} else if (r->family == AT32_FAMILY_DS2413) {
+			if (!strcmp(file, "state")) {
+				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
+				r->size = 64;
+				return 0;
+			}
+			if (!strcmp(file, "output")) {
+				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
+				r->size = 64;
+				r->writable = true;
+				return 0;
+			}
+		}
+		return -ENOENT;
+	}
+
+	return -ENOENT;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fallback content generation                                         */
+/* ------------------------------------------------------------------ */
+
+static int fallback_bridge_file(const char *name, char *buf, size_t size,
+				off_t off)
+{
+	char text[128];
+
+	if (!map_refresh())
+		return -EIO;
+
+	if (!strcmp(name, "version"))
+		snprintf(text, sizeof(text), "%u\n", g_map.data[REG_VERSION]);
+	else if (!strcmp(name, "devices"))
+		snprintf(text, sizeof(text), "devices=%u ds18b20=%u\n",
+			 g_map.data[REG_DEVICES], g_map.data[REG_DS18B20]);
+	else if (!strcmp(name, "paused"))
+		snprintf(text, sizeof(text), "%u\n",
+			 (g_map.data[REG_MGR] & 0x80) ? 1u : 0u);
+	else if (!strcmp(name, "health"))
+		snprintf(text, sizeof(text), "health=0x%02x err_bus=%u\n",
+			 g_map.data[REG_HEALTH], g_map.data[REG_ERR_BUS]);
+	else if (!strcmp(name, "speed"))
+		snprintf(text, sizeof(text), "%u\n",
+			 g_map.data[REG_SPEED] ? 400 : 100);
+	else if (!strcmp(name, "rtc"))
+		snprintf(text, sizeof(text), "%u\n",
+			 (unsigned)(g_map.data[0x53] | (g_map.data[0x54] << 8) |
+				    (g_map.data[0x55] << 16) |
+				    ((unsigned)g_map.data[0x56] << 24)));
+	else if (!strcmp(name, "raw"))
+		return copy_out((const char *)g_map.data, AT32_MAP_SIZE, buf, size, off);
+	else
+		return -ENOENT;
+
+	return copy_out(text, strlen(text), buf, size, off);
+}
+
+static int fallback_device_file(const char *id, uint8_t family,
+				const char *file, char *buf, size_t size, off_t off)
+{
+	char text[128];
+	uint32_t index = 0;
+	uint8_t devices;
+
+	if (!map_refresh())
+		return -EIO;
+	devices = g_map.data[REG_DEVICES];
+	if (devices > MAX_DEVICES)
+		devices = MAX_DEVICES;
+
+	for (uint32_t i = 0; i < devices; i++) {
+		char rom[17];
+		const uint8_t *r = &g_map.data[REG_ROMS + 8u * i];
+
+		snprintf(rom, sizeof(rom), "%02x%02x%02x%02x%02x%02x%02x%02x",
+			 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+		if (!strcmp(rom, id))
+			break;
+		index++;
+	}
+	if (index >= devices)
+		return -ENOENT;
+
+	if (!strcmp(file, "id"))
+		snprintf(text, sizeof(text), "%s\n", id);
+	else if (!strcmp(file, "family"))
+		snprintf(text, sizeof(text), "%02x\n", family);
+	else if (family == AT32_FAMILY_DS18B20 && !strcmp(file, "temperature")) {
+		uint32_t ds = 0;
+		int16_t raw;
+
+		for (uint32_t i = 0; i < index; i++) {
+			if (g_map.data[REG_ROMS + 8u * i] == AT32_FAMILY_DS18B20)
+				ds++;
+		}
+		raw = (int16_t)(g_map.data[REG_TEMP + 2u * ds] |
+				(g_map.data[REG_TEMP + 2u * ds + 1u] << 8));
+		if (raw == (int16_t)0x8000)
+			snprintf(text, sizeof(text), "invalid\n");
+		else
+			snprintf(text, sizeof(text), "%d\n", (int)(raw * 1000 / 16));
+	} else if (family == AT32_FAMILY_DS2431 && !strcmp(file, "eeprom")) {
+		return copy_out((const char *)&g_map.data[REG_EEPROM], 8, buf, size, off);
+	} else {
+		return -ENOENT;
+	}
+	return copy_out(text, strlen(text), buf, size, off);
+}
+
+/* ------------------------------------------------------------------ */
+/* FUSE operations                                                     */
+/* ------------------------------------------------------------------ */
+
+static void fill_stat(struct stat *st, mode_t mode, size_t size)
+{
+	memset(st, 0, sizeof(*st));
+	st->st_mode = mode;
+	st->st_nlink = S_ISDIR(mode) ? 2 : 1;
+	st->st_size = (off_t)size;
+	st->st_uid = 0;
+	st->st_gid = 0;
+	st->st_blksize = 4096;
+	st->st_blocks = (size + 511) / 512;
+}
+
+static int fs_getattr(const char *path, struct stat *st,
+		      struct fuse_file_info *fi)
+{
+	struct resolved r;
+	int ret = resolve(path, &r);
+
+	(void)fi;
+	if (ret)
+		return ret;
+
+	switch (r.kind) {
+	case NODE_ROOT:
+	case NODE_BRIDGE:
+	case NODE_DEVICES:
+	case NODE_DEVICE:
+		fill_stat(st, S_IFDIR | 0555, 0);
+		break;
+	case NODE_FILE:
+		fill_stat(st, S_IFREG | (r.writable ? 0644 : 0444), r.size);
+		break;
+	default:
+		return -ENOENT;
+	}
+	return 0;
+}
+
+static int list_devices(fuse_fill_dir_t filler, void *buf)
+{
+	char dir[256];
+	DIR *d;
+	struct dirent *de;
+
+	/* Prefer the kernel w1 tree; fall back to the bridge ROM table. */
+	d = opendir(SYSFS_W1);
+	if (d) {
+		while ((de = readdir(d)) != NULL) {
+			if (is_dir_device(de->d_name))
+				filler(buf, de->d_name, NULL, 0, 0);
+		}
+		closedir(d);
+		return 0;
+	}
+
+	if (!map_refresh())
+		return -EIO;
+	uint8_t devices = g_map.data[REG_DEVICES];
+
+	if (devices > MAX_DEVICES)
+		devices = MAX_DEVICES;
+	for (uint32_t i = 0; i < devices; i++) {
+		const uint8_t *r = &g_map.data[REG_ROMS + 8u * i];
+		char name[32];
+
+		if (r[0] == 0xFF)
+			continue;
+		snprintf(name, sizeof(name), "%02x-%02x%02x%02x%02x%02x%02x%02x",
+			 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+		filler(buf, name, NULL, 0, 0);
+	}
+	(void)dir;
+	return 0;
+}
+
+static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
+		      off_t offset, struct fuse_file_info *fi,
+		      enum fuse_readdir_flags flags)
+{
+	struct resolved r;
+	int ret = resolve(path, &r);
+
+	(void)offset;
+	(void)fi;
+	(void)flags;
+	if (ret)
+		return ret;
+
+	filler(buf, ".", NULL, 0, 0);
+	filler(buf, "..", NULL, 0, 0);
+
+	switch (r.kind) {
+	case NODE_ROOT:
+		filler(buf, "bridge", NULL, 0, 0);
+		filler(buf, "devices", NULL, 0, 0);
+		break;
+	case NODE_BRIDGE:
+		filler(buf, "version", NULL, 0, 0);
+		filler(buf, "devices", NULL, 0, 0);
+		filler(buf, "paused", NULL, 0, 0);
+		filler(buf, "health", NULL, 0, 0);
+		filler(buf, "speed", NULL, 0, 0);
+		filler(buf, "rtc", NULL, 0, 0);
+		filler(buf, "raw", NULL, 0, 0);
+		filler(buf, "rescan", NULL, 0, 0);
+		break;
+	case NODE_DEVICES:
+		return list_devices(filler, buf);
+	case NODE_DEVICE:
+		filler(buf, "id", NULL, 0, 0);
+		filler(buf, "family", NULL, 0, 0);
+		if (r.family == AT32_FAMILY_DS18B20) {
+			filler(buf, "temperature", NULL, 0, 0);
+			filler(buf, "w1_slave", NULL, 0, 0);
+		} else if (r.family == AT32_FAMILY_DS2431) {
+			filler(buf, "eeprom", NULL, 0, 0);
+		} else if (r.family == AT32_FAMILY_DS2413) {
+			filler(buf, "state", NULL, 0, 0);
+			filler(buf, "output", NULL, 0, 0);
+		}
+		break;
+	default:
+		return -ENOENT;
+	}
+	return 0;
+}
+
+static int fs_open(const char *path, struct fuse_file_info *fi)
+{
+	struct resolved r;
+	int ret = resolve(path, &r);
+
+	if (ret)
+		return ret;
+	if (r.kind != NODE_FILE)
+		return -EISDIR;
+	if ((fi->flags & O_ACCMODE) != O_RDONLY && !r.writable)
+		return -EACCES;
+	return 0;
+}
+
+static int fs_read(const char *path, char *buf, size_t size, off_t off,
+		   struct fuse_file_info *fi)
+{
+	struct resolved r;
+	int ret = resolve(path, &r);
+
+	(void)fi;
+	if (ret)
+		return ret;
+	if (r.kind != NODE_FILE)
+		return -EISDIR;
+
+	if (r.syspath[0]) {
+		int n = read_file_bin(r.syspath, (uint8_t *)buf, size, off);
+
+		return n;
+	}
+
+	if (!strcmp(path, "/bridge/raw") || !strcmp(path, "/bridge/version") ||
+	    !strcmp(path, "/bridge/devices") || !strcmp(path, "/bridge/paused") ||
+	    !strcmp(path, "/bridge/health") || !strcmp(path, "/bridge/speed") ||
+	    !strcmp(path, "/bridge/rtc"))
+		return fallback_bridge_file(r.name, buf, size, off);
+
+	/* /devices/<id>/... */
+	char id[64];
+	uint8_t family;
+	const char *base = strrchr(path, '/');
+	char dirpath[256];
+	char *slash;
+
+	if (!base)
+		return -ENOENT;
+	snprintf(dirpath, sizeof(dirpath), "%s", path);
+	slash = strrchr(dirpath, '/');
+	*slash = '\0';
+	slash = strrchr(dirpath, '/');
+	if (!slash)
+		return -ENOENT;
+	snprintf(id, sizeof(id), "%s", slash + 1);
+	family = (uint8_t)strtoul(id, NULL, 16);
+
+	return fallback_device_file(id, family, base + 1, buf, size, off);
+}
+
+static int fs_write(const char *path, const char *buf, size_t size, off_t off,
+		    struct fuse_file_info *fi)
+{
+	struct resolved r;
+	int ret = resolve(path, &r);
+
+	(void)fi;
+	if (ret)
+		return ret;
+	if (r.kind != NODE_FILE)
+		return -EISDIR;
+	if (!r.writable)
+		return -EACCES;
+
+	if (r.syspath[0]) {
+		int n = write_file_bin(r.syspath, (const uint8_t *)buf, size, off);
+
+		return n;
+	}
+
+	/* Fallback: only bridge controls are writable. */
+	pthread_mutex_lock(&g_lock);
+	if (!strcmp(path, "/bridge/rescan")) {
+		uint8_t cmd = CMD_RESCAN;
+		ret = i2c_write_reg(REG_CMD, &cmd, 1);
+	} else if (!strcmp(path, "/bridge/speed")) {
+		char text[32];
+		unsigned value;
+		uint8_t speed;
+
+		if (size >= sizeof(text))
+			size = sizeof(text) - 1;
+		memcpy(text, buf, size);
+		text[size] = '\0';
+		value = (unsigned)strtoul(text, NULL, 0);
+		if (value != 100 && value != 400)
+			ret = -EINVAL;
+		else {
+			speed = (value == 400) ? 1 : 0;
+			ret = i2c_write_reg(REG_SPEED, &speed, 1);
+		}
+	} else if (!strcmp(path, "/bridge/rtc")) {
+		char text[32];
+		uint32_t value;
+		uint8_t raw[4];
+
+		if (size >= sizeof(text))
+			size = sizeof(text) - 1;
+		memcpy(text, buf, size);
+		text[size] = '\0';
+		value = (uint32_t)strtoul(text, NULL, 0);
+		raw[0] = value & 0xFF;
+		raw[1] = (value >> 8) & 0xFF;
+		raw[2] = (value >> 16) & 0xFF;
+		raw[3] = (value >> 24) & 0xFF;
+		ret = i2c_write_reg(0x53, raw, 4);
+	} else {
+		ret = -EACCES;
+	}
+	pthread_mutex_unlock(&g_lock);
+
+	return ret ? ret : (int)size;
+}
+
+static const struct fuse_operations fs_ops = {
+	.getattr = fs_getattr,
+	.readdir = fs_readdir,
+	.open = fs_open,
+	.read = fs_read,
+	.write = fs_write,
+};
+
+/* ------------------------------------------------------------------ */
+/* main                                                                */
+/* ------------------------------------------------------------------ */
+
+static void usage(const char *prog)
+{
+	fprintf(stderr,
+		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--allow-other] [--debug]\n",
+		prog);
+}
+
+int main(int argc, char **argv)
+{
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "addr", required_argument, NULL, 'a' },
+		{ "mount", required_argument, NULL, 'm' },
+		{ "allow-other", no_argument, NULL, 'o' },
+		{ "debug", no_argument, NULL, 'd' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	char mount[256];
+	char bus[32];
+	char *fuse_argv[8];
+	int fuse_argc = 0;
+	int c;
+
+	strncpy(mount, g_opt.mount, sizeof(mount) - 1);
+
+	while ((c = getopt_long(argc, argv, "b:a:m:odh", opts, NULL)) != -1) {
+		switch (c) {
+		case 'b':
+			g_opt.bus = atoi(optarg);
+			break;
+		case 'a':
+			g_opt.addr = (int)strtol(optarg, NULL, 0);
+			break;
+		case 'm':
+			strncpy(mount, optarg, sizeof(mount) - 1);
+			mount[sizeof(mount) - 1] = '\0';
+			break;
+		case 'o':
+			g_opt.allow_other = true;
+			break;
+		case 'd':
+			g_opt.debug = true;
+			break;
+		case 'h':
+			usage(argv[0]);
+			return 0;
+		default:
+			usage(argv[0]);
+			return 1;
+		}
+	}
+
+	snprintf(bus, sizeof(bus), "/dev/i2c-%d", g_opt.bus);
+	g_i2c_fd = open(bus, O_RDWR | O_CLOEXEC);
+	/* A missing i2c device is not fatal: sysfs may provide everything. */
+
+	if (!bridge_sysfs_present())
+		fprintf(stderr, "1wirefs: kernel bridge not found, using read-only map fallback\n");
+
+	fuse_argv[fuse_argc++] = argv[0];
+	fuse_argv[fuse_argc++] = mount;
+	if (g_opt.allow_other)
+		fuse_argv[fuse_argc++] = (char *)"-o";
+	if (g_opt.allow_other)
+		fuse_argv[fuse_argc++] = (char *)"allow_other";
+	if (g_opt.debug) {
+		fuse_argv[fuse_argc++] = (char *)"-f";
+		fuse_argv[fuse_argc++] = (char *)"-d";
+	}
+	fuse_argv[fuse_argc] = NULL;
+
+	return fuse_main(fuse_argc, fuse_argv, &fs_ops, NULL);
+}

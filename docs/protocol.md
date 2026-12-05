@@ -1,0 +1,73 @@
+# Raw 1-Wire mailbox protocol (map version 0x08)
+
+The bridge keeps the existing 256-byte register map in **bank 0**.  Writing
+`REG_BANK` (`0x4B`) to `1` maps `0x40..0x7F` to a small raw-transaction
+mailbox; writing it back to `0` restores the normal map.  `REG_BANK` is
+excluded from the map CRC.
+
+## Mailbox registers
+
+| Offset | Name | Access | Meaning |
+|--------|------|--------|---------|
+| `0x40` | `MB_CTRL` | RW | start / mode bits |
+| `0x41` | `MB_FLAGS` | RO | busy/done/presence/error |
+| `0x42` | `MB_TX_LEN` | RW | bytes to write (0..25) |
+| `0x43` | `MB_RX_LEN` | RW | bytes to read (0..32) |
+| `0x44` | `MB_PULLUP_MS_L` | RW | strong pull-up duration, low byte |
+| `0x45` | `MB_PULLUP_MS_H` | RW | strong pull-up duration, high byte |
+| `0x46` | `MB_STATUS` | RO | last `ow_status_t` (`0` = OK) |
+| `0x47..0x5F` | `MB_TX` | RW | transmit bytes |
+| `0x60..0x7F` | `MB_RX` | RO | receive bytes |
+
+`MB_CTRL` bits:
+
+| Bit | Name | Meaning |
+|-----|------|---------|
+| 0 | `START` | start a transaction (self-clearing) |
+| 1 | `STRONG` | hold a strong pull-up for `MB_PULLUP_MS` after the transfer |
+| 2 | `NO_RESET` | do not issue a 1-Wire reset before the transfer |
+| 3 | `RESET_ONLY` | issue only a reset (for `reset_bus`) |
+| 4 | `PULLUP_ONLY` | skip reset/TX/RX, only hold the strong pull-up |
+| 5 | `SEARCH` | run a full ROM search; TX/RX are ignored |
+| 6 | `TOUCH` | one combined write/read bit slot (`TX[0]` = bit, `RX[0]` = sample) |
+
+`MB_FLAGS` bits:
+
+| Bit | Name | Meaning |
+|-----|------|---------|
+| 0 | `BUSY` | transaction is pending or running |
+| 1 | `DONE` | transaction finished |
+| 2 | `ERROR` | `MB_STATUS` is non-zero |
+| 3 | `PRESENCE` | a device answered the reset |
+| 4 | `STRONG` | strong pull-up is active |
+| 5 | `NO_PRESENCE` | reset ran and no device answered |
+
+## Transaction sequence
+
+1. Write `REG_BANK = 1`.
+2. Write `MB_TX_LEN`, `MB_RX_LEN`, `MB_PULLUP_MS` (four bytes starting at
+   `0x42`).
+3. Write the TX bytes (if any) starting at `0x47`.
+4. Write `MB_CTRL = START | mode`.
+5. Wait for `MB_FLAGS.DONE` (the bridge's I2C slave only runs its 1-Wire state
+   machine between I2C frames, so leave a quiet gap rather than polling in a
+   tight loop).
+6. Read `MB_STATUS` and `MB_RX`.
+7. Write `REG_BANK = 0`.
+
+A normal 1-Wire byte exchange uses `NO_RESET` for every byte after the first
+`reset_bus`; `reset_bus` itself uses `RESET_ONLY`.  A DS18B20 conversion uses
+`START | STRONG` with the conversion time in `MB_PULLUP_MS`.
+
+## Raw search
+
+`START | SEARCH` runs the existing `ow_search` state machine and publishes a
+fresh ROM table.  The host then switches back to bank 0 and reads
+`REG_DEVICES`/`REG_ROMS` (or the whole map and validates `REG_MAP_CRC`).
+
+## Manager interaction
+
+Raw transactions run even while the autonomous manager is paused.  The Linux
+driver pauses the manager on probe (`REG_CMD=4`), uses raw transactions for
+everything, and issues `REG_CMD=6` (software reset) on unload so the bridge
+returns to standalone operation.

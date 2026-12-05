@@ -1,0 +1,13 @@
+[Unit]
+Description=Load and instantiate the AT32F421 1-Wire bridge
+After=systemd-modules-load.service
+Before=1wirefs.service
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/modprobe at32f421_w1
+ExecStart=/bin/sh -c 'test -e /sys/bus/i2c/devices/3-0042 || echo at32f421_w1 0x42 > /sys/bus/i2c/devices/i2c-3/new_device'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

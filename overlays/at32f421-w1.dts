@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Add the AT32F421 bridge as an i2c client on the ROCK 3A 40-pin I2C3 bus
+ * (i2c@fe5c0000, header pins 3/5).  Apply after the i2c3 bus itself has been
+ * enabled, e.g. via overlays=rockchip-rk3566-i2c3-m0 and
+ * user_overlays=at32f421-w1 in /boot/armbianEnv.txt.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/i2c@fe5c0000";
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			at32f421_w1: w1-bridge@42 {
+				compatible = "a5021,at32f421-1wire";
+				reg = <0x42>;
+				status = "okay";
+			};
+		};
+	};
+};
