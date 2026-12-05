@@ -40,6 +40,7 @@ struct options {
 	int addr;
 	char *mount;
 	bool allow_other;
+	bool foreground;
 	bool debug;
 };
 
@@ -148,9 +149,18 @@ static bool map_refresh(void)
 {
 	uint8_t map[AT32_MAP_SIZE];
 	uint16_t crc;
+	char path[160];
+	int n;
 
-	if (i2c_read_reg(0, map, sizeof(map)))
-		return false;
+	/* Prefer the kernel driver's snapshot: i2c-dev cannot claim the address
+	 * while the i2c client is bound. */
+	snprintf(path, sizeof(path), "%s/%d-%04x/raw", SYSFS_I2C, g_opt.bus,
+		 g_opt.addr);
+	n = read_file_bin(path, map, sizeof(map), 0);
+	if (n != (int)sizeof(map)) {
+		if (i2c_read_reg(0, map, sizeof(map)))
+			return false;
+	}
 	if (map[REG_MAGIC] != 0x5A || map[REG_VERSION] < AT32_MAP_VERSION)
 		return false;
 	crc = at32_crc16_ccitt(map, sizeof(map));
@@ -359,10 +369,10 @@ static int fallback_device_file(const char *id, uint8_t family,
 		devices = MAX_DEVICES;
 
 	for (uint32_t i = 0; i < devices; i++) {
-		char rom[17];
+		char rom[32];
 		const uint8_t *r = &g_map.data[REG_ROMS + 8u * i];
 
-		snprintf(rom, sizeof(rom), "%02x%02x%02x%02x%02x%02x%02x%02x",
+		snprintf(rom, sizeof(rom), "%02x-%02x%02x%02x%02x%02x%02x%02x",
 			 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
 		if (!strcmp(rom, id))
 			break;
@@ -448,12 +458,17 @@ static int list_devices(fuse_fill_dir_t filler, void *buf)
 	/* Prefer the kernel w1 tree; fall back to the bridge ROM table. */
 	d = opendir(SYSFS_W1);
 	if (d) {
+		bool found = false;
+
 		while ((de = readdir(d)) != NULL) {
-			if (is_dir_device(de->d_name))
+			if (is_dir_device(de->d_name)) {
 				filler(buf, de->d_name, NULL, 0, 0);
+				found = true;
+			}
 		}
 		closedir(d);
-		return 0;
+		if (found)
+			return 0;
 	}
 
 	if (!map_refresh())
@@ -557,7 +572,9 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 	if (r.syspath[0]) {
 		int n = read_file_bin(r.syspath, (uint8_t *)buf, size, off);
 
-		return n;
+		if (n >= 0 || n != -ENOENT)
+			return n;
+		/* No w1 slave (kernel w1 master not bound): use the map view. */
 	}
 
 	if (!strcmp(path, "/bridge/raw") || !strcmp(path, "/bridge/version") ||
@@ -666,7 +683,7 @@ static const struct fuse_operations fs_ops = {
 static void usage(const char *prog)
 {
 	fprintf(stderr,
-		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--allow-other] [--debug]\n",
+		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--allow-other] [--foreground] [--debug]\n",
 		prog);
 }
 
@@ -677,6 +694,7 @@ int main(int argc, char **argv)
 		{ "addr", required_argument, NULL, 'a' },
 		{ "mount", required_argument, NULL, 'm' },
 		{ "allow-other", no_argument, NULL, 'o' },
+		{ "foreground", no_argument, NULL, 'f' },
 		{ "debug", no_argument, NULL, 'd' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
@@ -689,7 +707,7 @@ int main(int argc, char **argv)
 
 	strncpy(mount, g_opt.mount, sizeof(mount) - 1);
 
-	while ((c = getopt_long(argc, argv, "b:a:m:odh", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "b:a:m:ofdh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'b':
 			g_opt.bus = atoi(optarg);
@@ -703,6 +721,9 @@ int main(int argc, char **argv)
 			break;
 		case 'o':
 			g_opt.allow_other = true;
+			break;
+		case 'f':
+			g_opt.foreground = true;
 			break;
 		case 'd':
 			g_opt.debug = true;
@@ -732,6 +753,8 @@ int main(int argc, char **argv)
 	if (g_opt.debug) {
 		fuse_argv[fuse_argc++] = (char *)"-f";
 		fuse_argv[fuse_argc++] = (char *)"-d";
+	} else if (g_opt.foreground) {
+		fuse_argv[fuse_argc++] = (char *)"-f";
 	}
 	fuse_argv[fuse_argc] = NULL;
 
