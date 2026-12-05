@@ -54,26 +54,48 @@ Capture `captures/hil_1wire.sr` (1.5 s, 4 MHz):
 | write-0 low | 694 | 28.7 µs | 60.2 µs | 60.5 µs | 60–120 µs |
 | high (max) | — | — | — | 607 ms | strong pull-up/convert |
 
-### I2C @ 400 kHz
+### I2C probe check and 400 kHz experiment
 
 D1/D2 are connected; the earlier empty captures were too short relative to
-sigrok's USB startup and missed the 12 short `i2cget` transactions.  A
-continuous 6 s load captured the bus correctly.
+sigrok's USB startup and missed the short `i2cget` bursts.  A continuous load
+captured the bus correctly.
 
-Setting `bridge/speed=400` only changes the bridge's slave timing register;
-the RK3566 I2C controller remains at its device-tree clock.  A capture taken
-while the register read back `400` still measured **100 kHz**:
+Setting `bridge/speed=400` changes only the bridge slave timing register; the
+RK3566 controller stays at its DT clock.  A real 400 kHz run used a test
+overlay (`tests/hil/overlays/at32f421-400k.dts`,
+`clock-frequency = <400000>` on `/i2c@fe5c0000`) and a reboot.
+
+Measured with the overlay active:
 
 ```
-bridge/speed = 400
-SCL period median = 10.000 us -> 100.0 kHz
-i2c: Address write 42, Data write 01, Address read 42, Data read 08
+of_node clock-frequency = 0x00061A80 (400000)
+SCL period median = 2.750 us -> 363.6 kHz
+SCL high median = 1.125 us, low median = 1.750 us
+i2c decode: Address write 42 / Data write 01 / Address read 42 / Data read 08
 ```
 
-`i2cdetect -F 3` shows no `I2C_TIMING` ioctl, so a true 400 kHz host test
-needs an overlay/DT change (`clock-frequency = <400000>` on
-`/i2c@fe5c0000`) and a reboot.  The current `direct` D13 check therefore
-verifies the register/manager path, not the host bus frequency.
+The controller produces **363.6 kHz**, not exactly 400 kHz (divider
+granularity), which is still within Fast-mode.
+
+Reliability at that clock on the current wiring:
+
+| Test | Result |
+|---|---|
+| 1000 single-byte `i2cget` | 0 failures |
+| 200 × 256-byte map reads through the driver | **73 failures (36.5 %)** |
+| driver probe after unbind | failed twice with `-ENODEV`/`-EAGAIN`, bound on the 3rd attempt |
+| `direct` D10 torn-snapshot check | map CRC mismatch |
+| 8 concurrent FUSE readers | 5 I/O errors |
+
+The I2C frames themselves are clean enough for one-byte accesses, but long
+256-byte map reads are not reliable.  This matches the RP2040 tester note:
+400 kHz needs 2.2 kΩ pull-ups and short wires; the ROCK 3A header wiring does
+not meet that here.
+
+**Decision:** revert to the controller default 100 kHz.  After reboot:
+`clock-frequency` property absent, 200/200 map reads pass, driver+FUSE 12/12.
+The 400 kHz overlay remains under `tests/hil/overlays/` for a repeat after
+the pull-ups are changed.
 
 ## Soak — 20 minutes
 
@@ -110,6 +132,7 @@ and `L04` FUSE restart all PASS.
 
 ## Notes / gaps
 
-- The RK3566 host bus runs at 100 kHz; the bridge speed register alone does
-  not change it.  True 400 kHz needs a DT `clock-frequency` change.
+- The RK3566 host bus runs at 100 kHz by default.  With a 400 kHz DT overlay
+  it runs at 363.6 kHz, but long map reads fail ~36 % on the current wiring;
+  keep 100 kHz until the bus has 2.2 kΩ pull-ups.
 - DS2431 writes remain out of scope (FUSE read-only, raw ioctl experimental).

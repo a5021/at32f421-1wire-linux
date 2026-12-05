@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Test-only overlay: run the ROCK 3A I2C3 bus at 400 kHz.
+ *
+ * Install into /boot/overlay-user/at32f421-400k.dtbo and add
+ *   user_overlays=at32f421-400k
+ * to /boot/armbianEnv.txt, then reboot.  Remove the line to return to the
+ * controller default (100 kHz).
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/i2c@fe5c0000";
+		__overlay__ {
+			clock-frequency = <400000>;
+		};
+	};
+};

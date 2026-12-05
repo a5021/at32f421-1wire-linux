@@ -288,13 +288,40 @@ def unbind_driver():
 
 
 def bind_driver():
-    if not os.path.exists(os.path.join(DRIVER, CLIENT)):
-        with open(os.path.join(DRIVER, "bind"), "w") as fh:
-            fh.write(CLIENT)
-    for _ in range(100):
+    """Bind the client, recreating it if a marginal 400 kHz probe failed.
+
+    At 400 kHz the 256-byte probe read can fail with -ENODEV/-EAGAIN.  The
+    driver then leaves the client unbound; delete/recreate it and retry.
+    """
+    new_dev = "/sys/bus/i2c/devices/i2c-%d/new_device" % I2C_BUS
+    del_dev = "/sys/bus/i2c/devices/i2c-%d/delete_device" % I2C_BUS
+    for attempt in range(6):
         if os.path.exists(os.path.join(SYSFS, "version")):
             return True
-        time.sleep(0.05)
+        if not os.path.exists(SYSFS):
+            try:
+                with open(new_dev, "w") as fh:
+                    fh.write("at32f421_w1 0x%02x" % I2C_ADDR)
+            except OSError:
+                pass
+        elif not os.path.exists(os.path.join(DRIVER, CLIENT)):
+            try:
+                with open(os.path.join(DRIVER, "bind"), "w") as fh:
+                    fh.write(CLIENT)
+            except OSError:
+                pass
+        for _ in range(20):
+            if os.path.exists(os.path.join(SYSFS, "version")):
+                return True
+            time.sleep(0.1)
+        # Probe failed: recreate the client so the next attempt is clean.
+        try:
+            if os.path.exists(SYSFS):
+                with open(del_dev, "w") as fh:
+                    fh.write("0x%02x" % I2C_ADDR)
+        except OSError:
+            pass
+        time.sleep(0.3)
     return False
 
 
@@ -870,7 +897,10 @@ def main():
             try:
                 (suite_direct if mode == "direct" else suite_fault)(s)
             finally:
-                bind_driver()
+                try:
+                    bind_driver()
+                except OSError:
+                    pass
                 start_fuse()
         elif mode == "driver":
             suite_driver(s)

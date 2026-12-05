@@ -76,8 +76,11 @@ The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
 - No active bit-level injection beyond the firmware `REG_FAULT` codes.
 - Absolute SCL timing comes from the logic analyzer, not from the tester.
 - The RK3566 host bus is 100 kHz by default.  `bridge/speed=400` changes the
-  bridge slave timing, not the host clock; a true 400 kHz run needs a DT
-  `clock-frequency = <400000>` change.
+  bridge slave timing, not the host clock.  A true 400 kHz run uses
+  `overlays/at32f421-400k.dts` (DT `clock-frequency = <400000>`) and a
+  reboot.  On the current wiring it measures 363.6 kHz and long map reads
+  fail ~36 %, so 100 kHz remains the supported setting until the bus has
+  2.2 kΩ pull-ups.
 
 ## Capture timing
 
