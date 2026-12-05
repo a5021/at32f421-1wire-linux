@@ -69,6 +69,7 @@
 #define MB_CTRL_PULLUP_ONLY         0x10u
 #define MB_CTRL_SEARCH              0x20u
 #define MB_CTRL_TOUCH               0x40u
+#define MB_CTRL_RESET_AFTER         0x80u
 
 #define MB_FLAG_BUSY                0x01u
 #define MB_FLAG_DONE                0x02u
@@ -86,6 +87,7 @@
 #define CMD_SYSTEM_RESET            6u
 #define CMD_CLEAR_STALL             7u
 #define CMD_CLEAR_LOG               8u
+#define CMD_EEPROM_WRITE            9u
 
 /* REG_FLAGS bits. */
 #define FLAG_SEARCH_DONE            0x01u
@@ -95,6 +97,7 @@
 #define FLAG_EEPROM_OK              0x10u
 #define FLAG_TEMP_ERROR             0x20u
 #define FLAG_BUS_PARASITE           0x40u
+#define FLAG_EEPROM_WRITE           0x80u
 
 /* REG_HEALTH bits. */
 #define HEALTH_BUSERR               0x01u

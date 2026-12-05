@@ -30,6 +30,7 @@ excluded from the map CRC.
 | 4 | `PULLUP_ONLY` | skip reset/TX/RX, only hold the strong pull-up |
 | 5 | `SEARCH` | run a full ROM search; TX/RX are ignored |
 | 6 | `TOUCH` | one combined write/read bit slot (`TX[0]` = bit, `RX[0]` = sample) |
+| 7 | `RESET_AFTER` | issue a 1-Wire reset after TX/RX (aborts a DS2431 scratchpad readback) |
 
 `MB_FLAGS` bits:
 
@@ -65,9 +66,28 @@ A normal 1-Wire byte exchange uses `NO_RESET` for every byte after the first
 fresh ROM table.  The host then switches back to bank 0 and reads
 `REG_DEVICES`/`REG_ROMS` (or the whole map and validates `REG_MAP_CRC`).
 
+## DS2431 write (firmware manager command)
+
+`REG_CMD = 9` runs the firmware's `ds2431_write_start`/`ds2431_write_poll`
+state machine (Write Scratchpad → read/verify → Copy Scratchpad → status).
+
+1. Write `REG_BANK = 1`.
+2. Put 8 data bytes at `MB_TX[0..7]` and the block number (0..15) at
+   `MB_TX[8]` (`0x47..0x4F`).
+3. Write `REG_BANK = 0`.
+4. Write `REG_CMD = 9`.
+5. Poll `REG_CMD`: `0x40` = running, `0x80` = success, `0x81` = failure.
+6. On success `REG_FLAGS` bit 7 (`FLAG_EEPROM_WRITE`) is set and
+   `REG_EEPROM_STATUS` is `0`.
+
+The manager performs the 1-Wire write; the host does not need a raw
+transaction.  On the current bench the Write Scratchpad phase can stall, so
+this path is marked experimental.
+
 ## Manager interaction
 
-Raw transactions run even while the autonomous manager is paused.  The Linux
-driver pauses the manager on probe (`REG_CMD=4`), uses raw transactions for
-everything, and issues `REG_CMD=6` (software reset) on unload so the bridge
-returns to standalone operation.
+The map-based driver leaves the autonomous manager running.  Raw DS2431
+block reads and DS2413 PIO operations pause the manager (`REG_CMD=4`), run the
+raw transaction, and reset the bridge (`REG_CMD=6`) so it returns to a clean
+autonomous state.  The DS2431 write uses `REG_CMD=9` and the manager's own
+state machine.

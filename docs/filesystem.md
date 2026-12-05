@@ -12,6 +12,7 @@
     rtc            Unix seconds (read/write)
     raw            full 256-byte map (binary, read-only)
     rescan         write anything to request a new ROM search
+    reset          write anything to reset the bridge (recovery)
   devices/
     28-<rom>/
       id           device id (text)
@@ -20,10 +21,12 @@
     2d-<rom>/
       id
       family
-      eeprom       first 8 bytes of the DS2431 (binary, read-only)
+      eeprom       128-byte DS2431, 8-byte block read/write (experimental write)
     3a-<rom>/
       id
       family
+      state        DS2413 PIO state (text, hex)
+      output       DS2413 PIO latch (write 0..3)
 ```
 
 Device directories use the standard `family-<16 hex digits>` naming, e.g.
@@ -37,6 +40,11 @@ ordinal; the ROM order follows the bridge's device ordinal.
   with the kernel I2C client for address `0x42`.
 - Otherwise `1wirefs` reads the map directly from `/dev/i2c-N`.
 - The map CRC is validated before every use; a corrupt snapshot is retried.
+- DS2431 block reads/writes and DS2413 PIO use `/dev/at32f421_raw` (the
+  `at32f421_w1` misc device).  Without it those files fall back to the map:
+  DS2431 block 0 only, no writes, no PIO.
+- DS2431 block writes are block-aligned (8 bytes); the firmware runs the
+  write/verify/copy sequence and the driver waits for `REG_CMD` completion.
 
 ## Examples
 

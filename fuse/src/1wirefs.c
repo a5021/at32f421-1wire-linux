@@ -28,6 +28,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "at32f421_ioctl.h"
 #include "at32f421_regs.h"
 
 #define SYSFS_W1        "/sys/bus/w1/devices"
@@ -57,6 +58,7 @@ struct at32_map {
 
 static struct at32_map g_map;
 static int g_i2c_fd = -1;
+static int g_raw_fd = -1;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* ------------------------------------------------------------------ */
@@ -183,6 +185,63 @@ static bool bridge_sysfs_present(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Raw-device helpers (DS2431 / DS2413)                                */
+/* ------------------------------------------------------------------ */
+
+static int raw_ensure(void)
+{
+	if (g_raw_fd < 0)
+		g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	return (g_raw_fd >= 0) ? 0 : -ENODEV;
+}
+
+static int raw_ds2431_read(uint8_t block, uint8_t data[8])
+{
+	struct at32_ds2431_req req;
+
+	if (raw_ensure())
+		return -ENODEV;
+	memset(&req, 0, sizeof(req));
+	req.block = block;
+	if (ioctl(g_raw_fd, AT32_IOC_DS2431_READ, &req) < 0)
+		return -errno;
+	memcpy(data, req.data, 8);
+	return 0;
+}
+
+static int raw_ds2431_write(uint8_t block, const uint8_t data[8])
+{
+	struct at32_ds2431_req req;
+
+	if (raw_ensure())
+		return -ENODEV;
+	memset(&req, 0, sizeof(req));
+	req.block = block;
+	memcpy(req.data, data, 8);
+	if (ioctl(g_raw_fd, AT32_IOC_DS2431_WRITE, &req) < 0)
+		return -errno;
+	return 0;
+}
+
+static int raw_ds2413_read(uint8_t *value)
+{
+	if (raw_ensure())
+		return -ENODEV;
+	if (ioctl(g_raw_fd, AT32_IOC_DS2413_READ, value) < 0)
+		return -errno;
+	return 0;
+}
+
+static int raw_ds2413_write(uint8_t value)
+{
+	if (raw_ensure())
+		return -ENODEV;
+	if (ioctl(g_raw_fd, AT32_IOC_DS2413_WRITE, &value) < 0)
+		return -errno;
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Path resolution                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -254,7 +313,7 @@ static int resolve(const char *path, struct resolved *r)
 		else
 			r->size = TEXT_SIZE;
 		r->writable = (!strcmp(file, "speed") || !strcmp(file, "rtc") ||
-			       !strcmp(file, "rescan"));
+			       !strcmp(file, "rescan") || !strcmp(file, "reset"));
 		return 0;
 	}
 
@@ -521,6 +580,7 @@ static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 		filler(buf, "rtc", NULL, 0, 0);
 		filler(buf, "raw", NULL, 0, 0);
 		filler(buf, "rescan", NULL, 0, 0);
+		filler(buf, "reset", NULL, 0, 0);
 		break;
 	case NODE_DEVICES:
 		return list_devices(filler, buf);
@@ -554,6 +614,11 @@ static int fs_open(const char *path, struct fuse_file_info *fi)
 		return -EISDIR;
 	if ((fi->flags & O_ACCMODE) != O_RDONLY && !r.writable)
 		return -EACCES;
+	/* The EEPROM is block-addressed through the raw driver; page-cache
+	 * readahead would ask for a whole page at offset 0 and treat the
+	 * short block answer as EOF. */
+	if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom"))
+		fi->direct_io = 1;
 	return 0;
 }
 
@@ -568,6 +633,34 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 		return ret;
 	if (r.kind != NODE_FILE)
 		return -EISDIR;
+
+	if (raw_ensure() == 0) {
+		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
+			uint8_t block[8];
+			off_t base = (off / 8) * 8;
+			size_t in = (size_t)(off - base);
+			int ret2 = raw_ds2431_read((uint8_t)(base / 8), block);
+
+			if (ret2)
+				return ret2;
+			if (in >= 8)
+				return 0;
+			if (size > 8 - in)
+				size = 8 - in;
+			memcpy(buf, block + in, size);
+			return (int)size;
+		}
+		if (r.family == AT32_FAMILY_DS2413 && !strcmp(r.name, "state")) {
+			uint8_t value;
+			char text[16];
+			int ret2 = raw_ds2413_read(&value);
+
+			if (ret2)
+				return ret2;
+			snprintf(text, sizeof(text), "0x%02x\n", value);
+			return copy_out(text, strlen(text), buf, size, off);
+		}
+	}
 
 	if (r.syspath[0]) {
 		int n = read_file_bin(r.syspath, (uint8_t *)buf, size, off);
@@ -617,6 +710,35 @@ static int fs_write(const char *path, const char *buf, size_t size, off_t off,
 		return -EISDIR;
 	if (!r.writable)
 		return -EACCES;
+
+	if (raw_ensure() == 0) {
+		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
+			uint8_t data[8];
+
+			if ((off & 7) || size != 8)
+				return -EINVAL;
+			memcpy(data, buf, 8);
+			ret = raw_ds2431_write((uint8_t)(off / 8), data);
+			return ret ? ret : 8;
+		}
+		if (r.family == AT32_FAMILY_DS2413 && !strcmp(r.name, "output")) {
+			char text[32];
+			unsigned value;
+
+			if (size == 0 || size >= sizeof(text))
+				return -EINVAL;
+			memcpy(text, buf, size);
+			text[size] = '\0';
+			if (buf[0] >= '0' && buf[0] <= '9')
+				value = (unsigned)strtoul(text, NULL, 0);
+			else
+				value = (unsigned char)buf[0];
+			if (value > 3)
+				return -EINVAL;
+			ret = raw_ds2413_write((uint8_t)value);
+			return ret ? ret : (int)size;
+		}
+	}
 
 	if (r.syspath[0]) {
 		int n = write_file_bin(r.syspath, (const uint8_t *)buf, size, off);
@@ -740,6 +862,10 @@ int main(int argc, char **argv)
 	snprintf(bus, sizeof(bus), "/dev/i2c-%d", g_opt.bus);
 	g_i2c_fd = open(bus, O_RDWR | O_CLOEXEC);
 	/* A missing i2c device is not fatal: sysfs may provide everything. */
+
+	g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	if (g_raw_fd < 0)
+		fprintf(stderr, "1wirefs: /dev/at32f421_raw unavailable; EEPROM/PIO writes disabled\n");
 
 	if (!bridge_sysfs_present())
 		fprintf(stderr, "1wirefs: kernel bridge not found, using read-only map fallback\n");

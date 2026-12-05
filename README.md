@@ -78,13 +78,17 @@ installed into `/boot/overlay-user/` and selected with
     version devices health speed rtc raw rescan
   devices/
     28-<rom>/  id family temperature
-    2d-<rom>/  id family eeprom      # first 8 bytes (read-only)
-    3a-<rom>/  id family
+    2d-<rom>/  id family eeprom      # 128 bytes, block read/write
+    3a-<rom>/  id family state output
 ```
 
 - `temperature` is milli-degrees Celsius from `REG_TEMP`.
-- `eeprom` is the first 8 bytes of the DS2431, read-only from `REG_EEPROM`.
-- `bridge/speed`, `bridge/rtc` and `bridge/rescan` are writable.
+- `eeprom` is the 128-byte DS2431, addressed in 8-byte blocks. Reads use the
+  raw mailbox; writes use the firmware `CMD_EEPROM_WRITE` manager path.
+- `state` / `output` are the DS2413 PIO read/write interface through the raw
+  mailbox (verified on the bench).
+- `bridge/speed`, `bridge/rtc`, `bridge/rescan` and `bridge/reset` are
+  writable.
 - `bridge/raw` is the full 256-byte map, read-only.
 
 ## Limitations
@@ -94,9 +98,10 @@ installed into `/boot/overlay-user/` and selected with
   `w1_bus_master` is not enabled here: parasite-powered DS18B20 scratchpad
   reads on this bus are marginal without a conversion, which the standard
   `w1_therm` driver performs at probe time.
-- DS2431 writes and DS2413 PIO are not exposed in this map-based driver. They
-  need the raw mailbox plus a dedicated slave driver; the protocol is
-  documented in [`docs/protocol.md`](docs/protocol.md).
+- DS2413 PIO works. DS2431 **write** is implemented through the firmware
+  manager (`CMD_EEPROM_WRITE`) but is experimental: on the current bench the
+  DS2431 Write Scratchpad state machine stalls, so writes time out and the
+  bridge watchdog recovers. Reads of all 128 bytes work.
 - The bridge tracks 16 devices; `REG_DEVICES` may report more.
 - The autonomous manager must keep running for temperatures to stay fresh.
 
