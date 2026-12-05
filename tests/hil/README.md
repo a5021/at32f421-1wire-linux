@@ -55,6 +55,10 @@ python3 tests/hil/la_capture.py decode C:/tools/hil_temp.sr
 The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
 1-Wire).  `stats` measures SCL high/low/period from the D2 samples.
 
+`direct_probe.py` is a diagnostic runner for transfer-length and map-region
+read stability.  Run it after stopping `1wirefs` and unbinding the i2c client.
+
+
 ## Coverage
 
 - `direct`: probe, version, 256-byte map + CRC + ROM CRC, pointer
@@ -76,11 +80,12 @@ The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
 - No active bit-level injection beyond the firmware `REG_FAULT` codes.
 - Absolute SCL timing comes from the logic analyzer, not from the tester.
 - The RK3568 host bus is 100 kHz by default.  `bridge/speed=400` changes the
-  bridge slave timing, not the host clock.  A true 400 kHz run uses
+  bridge slave timing, not the host clock.  400 kHz mode uses
   `overlays/at32f421-400k.dts` (DT `clock-frequency = <400000>`) and a
-  reboot.  On the current wiring it measures 363.6 kHz and long map reads
-  fail ~36 %, so 100 kHz remains the supported setting until the bus has
-  2.2 kΩ pull-ups.
+  reboot; the RK3568 divider produces about 363.6 kHz actual.
+- The driver splits register reads into a separate pointer write and read.
+  The RK3x kernel driver's combined write/read mode corrupts the last data
+  bits at 363 kHz; the split form is clean (0/1000 map reads).
 
 ## Capture timing
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-06
+
+### 400 kHz fix on the RK3568
+- Root cause: the RK3x I2C driver's combined write/read mode corrupts the last
+  data bits at ~363 kHz.  With the driver unbound, combined reads returned
+  160/1000 wrong magic bytes; split write-then-read returned 0/1000.
+- `at32f421_w1` now writes the register pointer and reads data in two
+  ordinary transfers, protected by a new `io_lock`.
+- `tests/hil/hil.py` uses the same split form for direct-I2C tests.
+- 400 kHz overlay: 36/36 HIL checks, 1000/1000 map reads, `err_bus=0`.
+- 100 kHz regression: 36/36 HIL checks.
+- Actual SCL at the 400 kHz setting is 363.6 kHz (RK3568 divider), still
+  Fast-mode.  See `docs/hil-results-20261206.md`.
+
 ## 2026-12-05
 
 ### Firmware dependency

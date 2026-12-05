@@ -1,5 +1,10 @@
 # HIL results — 2026-12-05
 
+> The 400 kHz failure described below was resolved on 2026-12-06: the RK3x
+> I2C driver's combined write/read mode corrupted the last bits.  The driver
+> now uses split transfers.  See
+> [`hil-results-20261206.md`](hil-results-20261206.md).
+
 Target: ROCK 3A, Armbian 26.11.5 (noble), kernel
 `6.18.65-current-rockchip64`, bridge at I2C-3 `0x42`, firmware
 `7e50921`, merged to `main` as `v0.8.0`; driver `tests/hil` branch.

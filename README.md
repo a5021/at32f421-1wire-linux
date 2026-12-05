@@ -30,8 +30,8 @@ register-map version `0x08`.
 | DS2431 | 128-byte EEPROM | `eeprom` (read; write via raw ioctl, experimental) |
 | DS2413 | two-channel PIO | `state` (read), `output` (write 0..3) |
 
-**Status:** temperatures, EEPROM reads, DS2413 PIO and bridge controls are
-stable. DS2431 writes and 400 kHz operation are experimental.
+**Status:** temperatures, EEPROM reads, DS2413 PIO, bridge controls and
+400 kHz mode are stable. DS2431 writes remain experimental.
 
 ## Architecture
 
@@ -57,8 +57,9 @@ There are two paths into the bridge:
 - `libfuse3-dev` and `pkg-config` for `1wirefs`.
 - The bridge on an enabled I2C bus. On the ROCK 3A it is on **I2C3**
   (header pins 3/5), enabled with the `rockchip-rk3566-i2c3-m0` overlay.
-- 100 kHz is the supported bus speed. 400 kHz was tested and is not reliable
-  on the current wiring; see [Limitations](#limitations).
+- 100 kHz is the controller default. 400 kHz mode is available with the
+  `tests/hil/overlays/at32f421-400k.dts` overlay; on the RK3568 the divider
+  produces about 363.6 kHz actual, still within Fast-mode.
 
 ## Install
 
@@ -155,7 +156,7 @@ hexdump -C /run/1wire/bridge/raw
 
 The optional `la_capture.py` helper drives a Saleae Logic (fx2lafw) for I2C
 and 1-Wire captures. See [`tests/hil/README.md`](tests/hil/README.md) and the
-latest results in [`docs/hil-results-20261205.md`](docs/hil-results-20261205.md).
+latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md).
 
 ## Limitations
 
@@ -165,9 +166,10 @@ latest results in [`docs/hil-results-20261205.md`](docs/hil-results-20261205.md)
 - DS2431 writes go through the firmware manager and the raw
   `AT32_IOC_DS2431_WRITE` ioctl, but are still experimental. FUSE exposes the
   EEPROM read-only.
-- 400 kHz was tested with a device-tree overlay. The RK3568 produced
-  ~363 kHz, but 256-byte map reads failed under load, so 100 kHz is the
-  supported setting until the bus has stronger pull-ups.
+- 400 kHz mode runs the RK3568 at about 363.6 kHz (divider granularity), not
+  exactly 400 kHz. The driver reads registers with separate write and read
+  transfers because the RK3x combined mode corrupts the last data bits at
+  this speed.
 - The DS2413 `state` file reports the raw hardware byte; on the bench the
   latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.
 - The bridge tracks up to 16 devices.

@@ -32,6 +32,11 @@
 struct at32f421 {
 	struct i2c_client *client;
 	struct mutex lock;
+	/* Serialises the pointer-write + read pair.  The Rockchip i2c driver
+	 * uses its combined write/read mode when both messages are submitted in
+	 * one transfer; that mode corrupts the last bits at high speed, so the
+	 * driver uses two ordinary transfers and must keep them atomic here. */
+	struct mutex io_lock;
 	struct bin_attribute raw_attr;
 	struct miscdevice misc;
 	u8 map[AT32_MAP_SIZE];
@@ -39,26 +44,22 @@ struct at32f421 {
 
 static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 {
-	struct i2c_msg msgs[2] = {
-		{
-			.addr = d->client->addr,
-			.flags = 0,
-			.len = 1,
-			.buf = &reg,
-		},
-		{
-			.addr = d->client->addr,
-			.flags = I2C_M_RD,
-			.len = (u16)len,
-			.buf = buf,
-		},
-	};
 	int ret;
 
-	ret = i2c_transfer(d->client->adapter, msgs, 2);
+	if (len < 0)
+		return -EINVAL;
+	if (!len)
+		return 0;
+
+	mutex_lock(&d->io_lock);
+	ret = i2c_master_send(d->client, &reg, 1);
+	if (ret == 1)
+		ret = i2c_master_recv(d->client, buf, len);
+	mutex_unlock(&d->io_lock);
+
 	if (ret < 0)
 		return ret;
-	return (ret == 2) ? 0 : -EIO;
+	return (ret == len) ? 0 : -EIO;
 }
 
 static int at32_i2c_write(struct at32f421 *d, u8 reg, const u8 *buf, int len)
@@ -71,7 +72,9 @@ static int at32_i2c_write(struct at32f421 *d, u8 reg, const u8 *buf, int len)
 	tmp[0] = reg;
 	if (len)
 		memcpy(&tmp[1], buf, len);
+	mutex_lock(&d->io_lock);
 	ret = i2c_master_send(d->client, tmp, len + 1);
+	mutex_unlock(&d->io_lock);
 	if (ret < 0)
 		return ret;
 	return (ret == len + 1) ? 0 : -EIO;
@@ -613,6 +616,7 @@ static int at32_probe(struct i2c_client *client)
 
 	d->client = client;
 	mutex_init(&d->lock);
+	mutex_init(&d->io_lock);
 	i2c_set_clientdata(client, d);
 
 	ret = at32_read_retry(d, 0, hdr, sizeof(hdr));

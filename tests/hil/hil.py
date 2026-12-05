@@ -123,14 +123,12 @@ class I2C:
         self._transfer([(0, bytes(data))])
 
     def read_reg(self, regaddr, length):
-        out = (ctypes.c_uint8 * length)()
-        arr = (i2c_msg * 2)()
-        wbuf = (ctypes.c_uint8 * 1)(regaddr)
-        arr[0] = i2c_msg(self.addr, 0, 1, wbuf)
-        arr[1] = i2c_msg(self.addr, I2C_M_RD, length, out)
-        data = i2c_rdwr_ioctl_data(ctypes.cast(arr, ctypes.POINTER(i2c_msg)), 2)
-        do_ioctl(self.fd, I2C_RDWR, ctypes.addressof(data))
-        return bytes(out)
+        # Use two ordinary transfers instead of one combined write/read.
+        # The Rockchip RK3x driver's combined mode corrupts the last bits at
+        # high speed; the bridge keeps its register pointer across the STOP,
+        # so the split form is reliable (and is what at32f421_w1.ko uses).
+        self.write(bytes([regaddr]))
+        return self._transfer([(I2C_M_RD, bytes(length))])[0]
 
     def read_map(self, chunk=32):
         """Read the 256-byte map in chunks (the driver uses 32-byte frames)."""
