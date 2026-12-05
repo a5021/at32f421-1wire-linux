@@ -61,6 +61,12 @@ static int g_i2c_fd = -1;
 static int g_raw_fd = -1;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* The DS2431 is 128 bytes and each raw block costs one bridge cycle.  Read it
+ * once and serve the whole file from memory; invalidate on a successful
+ * write. */
+static uint8_t g_eeprom[128];
+static bool g_eeprom_valid;
+
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
@@ -195,17 +201,32 @@ static int raw_ensure(void)
 	return (g_raw_fd >= 0) ? 0 : -ENODEV;
 }
 
-static int raw_ds2431_read(uint8_t block, uint8_t data[8])
+static int raw_ds2431_window(uint8_t offset, uint8_t len, uint8_t *data)
 {
-	struct at32_ds2431_req req;
+	struct at32_ds2431_window win;
 
 	if (raw_ensure())
 		return -ENODEV;
-	memset(&req, 0, sizeof(req));
-	req.block = block;
-	if (ioctl(g_raw_fd, AT32_IOC_DS2431_READ, &req) < 0)
+	memset(&win, 0, sizeof(win));
+	win.offset = offset;
+	win.len = len;
+	if (ioctl(g_raw_fd, AT32_IOC_DS2431_WINDOW, &win) < 0)
 		return -errno;
-	memcpy(data, req.data, 8);
+	memcpy(data, win.data, len);
+	return 0;
+}
+
+static int raw_ds2431_fill(void)
+{
+	if (g_eeprom_valid)
+		return 0;
+	for (uint8_t off = 0; off < 128; off += 32) {
+		int ret = raw_ds2431_window(off, 32, &g_eeprom[off]);
+
+		if (ret)
+			return ret;
+	}
+	g_eeprom_valid = true;
 	return 0;
 }
 
@@ -353,7 +374,11 @@ static int resolve(const char *path, struct resolved *r)
 			if (!strcmp(file, "eeprom")) {
 				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
 				r->size = 128;
-				r->writable = true;
+				/* Read-only by default: DS2431 writes are still
+				 * unreliable on this bench and can block for
+				 * the full command timeout.  The raw ioctl
+				 * remains available for experiments. */
+				r->writable = false;
 				return 0;
 			}
 		} else if (r->family == AT32_FAMILY_DS2413) {
@@ -645,18 +670,16 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 
 	if (raw_ensure() == 0) {
 		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
-			uint8_t block[8];
-			off_t base = (off / 8) * 8;
-			size_t in = (size_t)(off - base);
-			int ret2 = raw_ds2431_read((uint8_t)(base / 8), block);
+			int ret2;
 
+			if (off >= (off_t)sizeof(g_eeprom))
+				return 0;
+			ret2 = raw_ds2431_fill();
 			if (ret2)
 				return ret2;
-			if (in >= 8)
-				return 0;
-			if (size > 8 - in)
-				size = 8 - in;
-			memcpy(buf, block + in, size);
+			if (size > sizeof(g_eeprom) - (size_t)off)
+				size = sizeof(g_eeprom) - (size_t)off;
+			memcpy(buf, &g_eeprom[off], size);
 			return (int)size;
 		}
 	}
@@ -718,7 +741,10 @@ static int fs_write(const char *path, const char *buf, size_t size, off_t off,
 				return -EINVAL;
 			memcpy(data, buf, 8);
 			ret = raw_ds2431_write((uint8_t)(off / 8), data);
-			return ret ? ret : 8;
+			if (ret)
+				return ret;
+			g_eeprom_valid = false;
+			return 8;
 		}
 		if (r.family == AT32_FAMILY_DS2413 && !strcmp(r.name, "output")) {
 			char text[32];

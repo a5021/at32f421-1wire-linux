@@ -313,6 +313,27 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return ret;
 		return copy_to_user((void __user *)arg, &req, sizeof(req)) ?
 			-EFAULT : 0;
+	case AT32_IOC_DS2431_WINDOW: {
+		struct at32_ds2431_window win;
+		u8 tx[4];
+
+		if (copy_from_user(&win, (void __user *)arg, sizeof(win)))
+			return -EFAULT;
+		if ((win.offset & 7u) || win.offset >= 128u ||
+		    win.len == 0u || win.len > 32u ||
+		    win.offset + win.len > 128u)
+			return -EINVAL;
+		tx[0] = 0xCCu;
+		tx[1] = 0xF0u;
+		tx[2] = win.offset;
+		tx[3] = 0u;
+		ret = at32_raw_run(d, MB_CTRL_START, tx, 4, win.data, win.len,
+				   0, 5000, NULL, NULL);
+		if (ret)
+			return ret;
+		return copy_to_user((void __user *)arg, &win, sizeof(win)) ?
+			-EFAULT : 0;
+	}
 	case AT32_IOC_DS2431_WRITE:
 		if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
 			return -EFAULT;
@@ -440,7 +461,7 @@ static ssize_t pio_show(struct device *dev, struct device_attribute *attr,
 		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_BANK, &bank, 1);
 	if (!ret)
-		ret = at32_read_retry(d, REG_RAW_RX + REG_RAW_RX_MAX - 3u,
+		ret = at32_read_retry(d, REG_RAW_TX + REG_RAW_TX_MAX - 3u,
 				      info, sizeof(info));
 	bank = 0;
 	(void)at32_write_retry(d, REG_BANK, &bank, 1);

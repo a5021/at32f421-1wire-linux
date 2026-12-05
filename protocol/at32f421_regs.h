@@ -56,8 +56,8 @@
 #define REG_RAW_PULLUP_L            0x44u
 #define REG_RAW_PULLUP_H            0x45u
 #define REG_RAW_STATUS              0x46u
-#define REG_RAW_TX                  0x47u
-#define REG_RAW_TX_MAX              25u
+#define REG_RAW_TX                  0x4Cu
+#define REG_RAW_TX_MAX              20u
 #define REG_RAW_RX                  0x60u
 #define REG_RAW_RX_MAX              32u
 #define REG_RAW_MB_SIZE             64u

@@ -83,8 +83,10 @@ installed into `/boot/overlay-user/` and selected with
 ```
 
 - `temperature` is milli-degrees Celsius from `REG_TEMP`.
-- `eeprom` is the 128-byte DS2431, addressed in 8-byte blocks. Reads use the
-  raw mailbox; writes use the firmware `CMD_EEPROM_WRITE` manager path.
+- `eeprom` is the 128-byte DS2431.  The first read fetches it in four 32-byte
+  raw windows and caches it (about 1.7 s); later reads are instant.  The file
+  is read-only through FUSE by default because DS2431 writes are still
+  unreliable on this bench; the raw ioctl remains available for experiments.
 - `state` is the DS2413 PIO byte sampled by the bridge once per autonomous
   cycle and exposed as `/sys/bus/i2c/devices/<bus>-0042/pio`; reads are short
   register reads with no 1-Wire transaction (about 35 ms through FUSE).
@@ -104,9 +106,9 @@ installed into `/boot/overlay-user/` and selected with
   0..3 as `0xf0`, `0xd2`, `0x78`, `0x5a`; the low nibble carries the latch
   bits, so the file reports the hardware byte unchanged.
 - DS2431 **write** is implemented through the firmware manager
-  (`CMD_EEPROM_WRITE`) but is experimental: on the current bench the DS2431
-  Write Scratchpad state machine stalls, so writes time out and the bridge
-  watchdog recovers. Reads of all 128 bytes work.
+  (`CMD_EEPROM_WRITE`) and the raw `AT32_IOC_DS2431_WRITE` ioctl, but remains
+  experimental: some writes succeed and some time out, so FUSE exposes the
+  EEPROM read-only.  Reads of all 128 bytes work.
 - The bridge tracks 16 devices; `REG_DEVICES` may report more.
 - The autonomous manager must keep running for temperatures to stay fresh.
 

@@ -11,12 +11,13 @@ excluded from the map CRC.
 |--------|------|--------|---------|
 | `0x40` | `MB_CTRL` | RW | start / mode bits |
 | `0x41` | `MB_FLAGS` | RO | busy/done/presence/error |
-| `0x42` | `MB_TX_LEN` | RW | bytes to write (0..25) |
+| `0x42` | `MB_TX_LEN` | RW | bytes to write (0..20) |
 | `0x43` | `MB_RX_LEN` | RW | bytes to read (0..32) |
 | `0x44` | `MB_PULLUP_MS_L` | RW | strong pull-up duration, low byte |
 | `0x45` | `MB_PULLUP_MS_H` | RW | strong pull-up duration, high byte |
 | `0x46` | `MB_STATUS` | RO | last `ow_status_t` (`0` = OK) |
-| `0x47..0x5F` | `MB_TX` | RW | transmit bytes |
+| `0x47..0x4B` | — | — | `0x47..0x4A` unused; `0x4B` is `REG_BANK` |
+| `0x4C..0x5F` | `MB_TX` | RW | 20 transmit bytes |
 | `0x60..0x7F` | `MB_RX` | RO | receive bytes |
 
 `MB_CTRL` bits:
@@ -48,7 +49,7 @@ excluded from the map CRC.
 1. Write `REG_BANK = 1`.
 2. Write `MB_TX_LEN`, `MB_RX_LEN`, `MB_PULLUP_MS` (four bytes starting at
    `0x42`).
-3. Write the TX bytes (if any) starting at `0x47`.
+3. Write the TX bytes (if any) starting at `0x4C`.
 4. Write `MB_CTRL = START | mode`.
 5. Wait for `MB_FLAGS.DONE` (the bridge's I2C slave only runs its 1-Wire state
    machine between I2C frames, so leave a quiet gap rather than polling in a
@@ -73,7 +74,7 @@ state machine (Write Scratchpad → read/verify → Copy Scratchpad → status).
 
 1. Write `REG_BANK = 1`.
 2. Put 8 data bytes at `MB_TX[0..7]` and the block number (0..15) at
-   `MB_TX[8]` (`0x47..0x4F`).
+   `MB_TX[8]` (`0x4C..0x54`).
 3. Write `REG_BANK = 0`.
 4. Write `REG_CMD = 9`.
 5. Poll `REG_CMD`: `0x40` = running, `0x80` = success, `0x81` = failure.
@@ -87,14 +88,17 @@ this path is marked experimental.
 ## DS2413 PIO
 
 The autonomous manager samples the single DS2413 with Skip ROM + `0xF5` once
-per cycle and stores the result in the last three bytes of the raw-mailbox RX
+per cycle and stores the result in the last three bytes of the raw-mailbox TX
 window (bank 1):
 
 | Address | Meaning |
 |---------|---------|
-| `0x7D` | sample status (`0x00` = OK, `0xFF` = no DS2413, else `ow_status_t`) |
-| `0x7E` | raw PIO byte returned by the device |
-| `0x7F` | marker `0xA5` (the driver treats a different value as a stale window) |
+| `0x5D` | sample status (`0x00` = OK, `0xFF` = no DS2413, else `ow_status_t`) |
+| `0x5E` | raw PIO byte returned by the device |
+| `0x5F` | marker `0xA5` (the driver treats a different value as a stale window) |
+
+The normal TX lengths (4..9 bytes) do not reach these bytes; only a full
+20-byte generic transfer overwrites them temporarily.
 
 The driver exposes `0x7E` as `/sys/bus/i2c/devices/<bus>-0042/pio`, so a
 `state` read never performs a 1-Wire transaction.  A PIO write (`0x5A` +

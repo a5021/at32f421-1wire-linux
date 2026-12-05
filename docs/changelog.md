@@ -44,6 +44,18 @@
   PIO are unaffected.  The raw path has `RESET_AFTER` and the manager write
   command is in place for further hardware investigation.
 
+### EEPROM read follow-up
+- Root cause of the lost 5th data byte: the raw mailbox TX area started at
+  `0x47` and therefore included `REG_BANK` at `0x4B`, which the I2C slave
+  handles as the bank register even in bank 1.  TX now starts at `0x4C`
+  (20 bytes).
+- The manager keeps a 200 ms service window after each raw transaction, so
+  back-to-back mailbox requests do not wait for a full autonomous cycle.
+- `1wirefs` reads the DS2431 in four 32-byte windows and caches the whole
+  128 bytes: ~1.7 s on the first read, ~54 ms afterwards, no EOF error.
+- FUSE exposes the EEPROM read-only by default; the write ioctl remains for
+  experiments because write success is still intermittent.
+
 ### Latency and robustness follow-up
 - Removed the pause/raw/reset session from the DS2431 and DS2413 paths.  They
   now use one short raw-mailbox transaction; the firmware reinitialises the

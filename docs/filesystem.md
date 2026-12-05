@@ -21,7 +21,7 @@
     2d-<rom>/
       id
       family
-      eeprom       128-byte DS2431, 8-byte block read/write (experimental write)
+      eeprom       128-byte DS2431 (cached, read-only by default)
     3a-<rom>/
       id
       family
@@ -40,9 +40,12 @@ ordinal; the ROM order follows the bridge's device ordinal.
   with the kernel I2C client for address `0x42`.
 - Otherwise `1wirefs` reads the map directly from `/dev/i2c-N`.
 - The map CRC is validated before every use; a corrupt snapshot is retried.
-- DS2431 block reads/writes and DS2413 `output` use `/dev/at32f421_raw` (the
-  `at32f421_w1` misc device).  Without it those files fall back to the map:
-  DS2431 block 0 only, no writes.
+- The DS2431 is read in four 32-byte windows through `/dev/at32f421_raw` and
+  cached; the first read takes about 1.7 s, later reads are instant.  Writes
+  are disabled in FUSE while they remain unreliable; use the raw
+  `AT32_IOC_DS2431_WRITE` ioctl for experiments.
+- DS2413 `output` uses `/dev/at32f421_raw`.  Without that device, DS2431
+  falls back to the map (block 0 only).
 - DS2413 `state` reads the driver's `/sys/bus/i2c/devices/<bus>-0042/pio`
   attribute.  The bridge samples the PIO byte once per cycle and mirrors it
   into the raw-mailbox RX window, so this is a short register read with no
