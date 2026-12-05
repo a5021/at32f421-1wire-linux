@@ -1,0 +1,839 @@
+#!/usr/bin/env python3
+"""Armbian hardware-in-the-loop tests for the AT32F421 1-Wire bridge.
+
+Runs on the target (ROCK 3A).  No RP2040 is used.  The suite covers:
+
+  direct   - /dev/i2c-N register-map conformance with the kernel driver unbound
+  driver   - sysfs + /dev/at32f421_raw (DS2431 windows, DS2413, reset)
+  fuse     - /run/1wire files, cache behaviour, read-only EEPROM, concurrency
+  fault    - REG_FAULT injection and recovery (driver unbound)
+  soak     - mixed long-running load with latency/error/RSS statistics
+
+The direct/fault modes stop 1wirefs and unbind the i2c client; the finally
+block always restores both.
+
+Usage:
+    ./hil.py all --json /tmp/hil.json
+    ./hil.py direct driver fuse
+    ./hil.py soak --minutes 20 --json /tmp/soak.json
+
+The logic analyzer is driven from the host by la_capture.py; it is not needed
+for the functional suite.
+"""
+
+import argparse
+import ctypes
+import errno
+import fcntl
+import json
+import os
+import random
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+I2C_BUS = int(os.environ.get("HIL_I2C_BUS", "3"))
+I2C_ADDR = int(os.environ.get("HIL_I2C_ADDR", "0x42"), 0)
+RAW_DEV = os.environ.get("HIL_RAW", "/dev/at32f421_raw")
+FUSE_ROOT = os.environ.get("HIL_FUSE", "/run/1wire")
+SYSFS = "/sys/bus/i2c/devices/%d-%04x" % (I2C_BUS, I2C_ADDR)
+DRIVER = "/sys/bus/i2c/drivers/at32f421_w1"
+CLIENT = "%d-%04x" % (I2C_BUS, I2C_ADDR)
+
+
+# ---------------------------------------------------------------- constants
+
+def load_defines(path):
+    out = {}
+    with open(path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            m = re.match(r"^\s*#\s*define\s+([A-Z][A-Z0-9_]*)\s+"
+                         r"(0x[0-9A-Fa-f]+|[0-9]+)[uUlL]*\b", line)
+            if m:
+                out[m.group(1)] = int(m.group(2), 0)
+    return out
+
+
+D = load_defines(os.path.join(REPO, "protocol", "at32f421_regs.h"))
+
+
+def reg(name):
+    return D[name]
+
+
+# ---------------------------------------------------------------- i2c raw
+
+I2C_RDWR = 0x0707
+I2C_M_RD = 0x0001
+
+_libc = ctypes.CDLL("libc.so.6", use_errno=True)
+_libc.ioctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p]
+_libc.ioctl.restype = ctypes.c_int
+
+
+def do_ioctl(fd, request, arg):
+    """Python's fcntl.ioctl rejects _IOWR values above INT_MAX on this build."""
+    ctypes.set_errno(0)
+    ret = _libc.ioctl(fd, ctypes.c_ulong(request), ctypes.c_void_p(arg))
+    if ret < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return ret
+
+
+class i2c_msg(ctypes.Structure):
+    _fields_ = [("addr", ctypes.c_uint16),
+                ("flags", ctypes.c_uint16),
+                ("len", ctypes.c_uint16),
+                ("buf", ctypes.POINTER(ctypes.c_uint8))]
+
+
+class i2c_rdwr_ioctl_data(ctypes.Structure):
+    _fields_ = [("msgs", ctypes.POINTER(i2c_msg)),
+                ("nmsgs", ctypes.c_uint32)]
+
+
+class I2C:
+    def __init__(self, bus=I2C_BUS, addr=I2C_ADDR):
+        self.addr = addr
+        self.fd = os.open("/dev/i2c-%d" % bus, os.O_RDWR)
+
+    def close(self):
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+
+    def _transfer(self, msgs):
+        arr = (i2c_msg * len(msgs))()
+        keep = []
+        for i, (flags, data) in enumerate(msgs):
+            buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+            keep.append(buf)
+            arr[i] = i2c_msg(self.addr, flags, len(data), buf)
+        data = i2c_rdwr_ioctl_data(ctypes.cast(arr, ctypes.POINTER(i2c_msg)),
+                                   len(msgs))
+        do_ioctl(self.fd, I2C_RDWR, ctypes.addressof(data))
+        return [bytes(b) for b in keep]
+
+    def write(self, data):
+        self._transfer([(0, bytes(data))])
+
+    def read_reg(self, regaddr, length):
+        out = (ctypes.c_uint8 * length)()
+        arr = (i2c_msg * 2)()
+        wbuf = (ctypes.c_uint8 * 1)(regaddr)
+        arr[0] = i2c_msg(self.addr, 0, 1, wbuf)
+        arr[1] = i2c_msg(self.addr, I2C_M_RD, length, out)
+        data = i2c_rdwr_ioctl_data(ctypes.cast(arr, ctypes.POINTER(i2c_msg)), 2)
+        do_ioctl(self.fd, I2C_RDWR, ctypes.addressof(data))
+        return bytes(out)
+
+    def read_map(self, chunk=32):
+        """Read the 256-byte map in chunks (the driver uses 32-byte frames)."""
+        out = bytearray()
+        for off in range(0, 256, chunk):
+            out += self.read_reg(off, min(chunk, 256 - off))
+        return bytes(out)
+
+    def read_map_bulk(self):
+        return self.read_reg(0, 256)
+
+    def write_reg(self, regaddr, values):
+        self.write(bytes([regaddr]) + bytes(values))
+
+
+def crc16_ccitt(data):
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def map_crc_skip(i):
+    return (i == reg("REG_FLAGS") or i == reg("REG_SEQ") or
+            i == reg("REG_BANK") or
+            0x09 <= i <= 0x0F or 0x60 <= i <= 0x6F or
+            0x49 <= i <= 0x4A or 0x4C <= i <= 0x4D or
+            0x4E <= i <= 0x4F or 0x50 <= i <= 0x52 or
+            0x5C <= i <= 0x5F or 0x53 <= i <= 0x5B or
+            0x79 <= i <= 0x7F)
+
+
+def map_crc(data):
+    crc = 0xFFFF
+    for i, b in enumerate(data[:256]):
+        if map_crc_skip(i):
+            continue
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def crc8_dallas(data):
+    crc = 0
+    for b in data:
+        for _ in range(8):
+            mix = (crc ^ b) & 1
+            crc >>= 1
+            if mix:
+                crc ^= 0x8C
+            b >>= 1
+    return crc
+
+
+def read_map_valid(i2c, retries=6):
+    """The map is a pointer swap, but a 256-byte read spans several frames and
+    can straddle a publish.  Retry, exactly like the kernel driver."""
+    why = "no snapshot"
+    for _ in range(retries):
+        m = i2c.read_map()
+        ok, why = map_valid(m)
+        if ok:
+            return m, ""
+        time.sleep(0.01)
+    return None, why
+
+
+def map_valid(data):
+    if len(data) < 256:
+        return False, "short map"
+    if data[reg("REG_MAGIC")] != 0x5A:
+        return False, "magic 0x%02x" % data[reg("REG_MAGIC")]
+    if not (data[reg("REG_FLAGS")] & D["FLAG_SNAPSHOT"]):
+        return False, "snapshot flag clear"
+    stored = data[reg("REG_MAP_CRC_L")] | (data[reg("REG_MAP_CRC_H")] << 8)
+    want = map_crc(data)
+    if stored != want:
+        return False, "map crc %04x != %04x" % (stored, want)
+    n = min(data[reg("REG_DEVICES")], 16)
+    for i in range(n):
+        rom = data[reg("REG_ROMS") + 8 * i: reg("REG_ROMS") + 8 * i + 8]
+        if crc8_dallas(rom[:7]) != rom[7]:
+            return False, "rom %d crc" % i
+    return True, ""
+
+
+# ---------------------------------------------------------------- execution
+
+class Suite:
+    def __init__(self, name):
+        self.name = name
+        self.results = []
+
+    def check(self, tid, name, ok, detail="", ms=None):
+        self.results.append({"id": tid, "name": name, "ok": bool(ok),
+                             "detail": detail, "ms": ms})
+        print("%-6s %-34s %s%s" % (tid, name, "PASS" if ok else "FAIL",
+                                   (" - " + detail) if detail else ""))
+        return ok
+
+    def run(self, tid, name, fn):
+        t0 = time.monotonic()
+        try:
+            ok, detail = fn()
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            ok, detail = False, "%s: %s" % (type(exc).__name__, exc)
+        return self.check(tid, name, ok, detail, int((time.monotonic() - t0) * 1000))
+
+
+def sh(cmd, timeout=30, check=False):
+    try:
+        p = subprocess.run(cmd, shell=isinstance(cmd, str), timeout=timeout,
+                           text=True, capture_output=True)
+        if check and p.returncode != 0:
+            raise RuntimeError("%s: %s" % (cmd, p.stderr.strip()))
+        return p
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def wait_file(path, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if os.path.exists(path):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def stop_fuse():
+    sh(["systemctl", "stop", "1wirefs.service"], timeout=30)
+
+
+def start_fuse():
+    sh(["systemctl", "start", "1wirefs.service"], timeout=30)
+    for _ in range(50):
+        if os.path.isdir(os.path.join(FUSE_ROOT, "bridge")):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def unbind_driver():
+    if os.path.exists(os.path.join(DRIVER, CLIENT)):
+        with open(os.path.join(DRIVER, "unbind"), "w") as fh:
+            fh.write(CLIENT)
+    for _ in range(50):
+        if not os.path.exists(os.path.join(DRIVER, CLIENT)):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def bind_driver():
+    if not os.path.exists(os.path.join(DRIVER, CLIENT)):
+        with open(os.path.join(DRIVER, "bind"), "w") as fh:
+            fh.write(CLIENT)
+    for _ in range(100):
+        if os.path.exists(os.path.join(SYSFS, "version")):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# ---------------------------------------------------------------- direct
+
+def suite_direct(s):
+    i2c = I2C()
+    try:
+        t0 = time.monotonic()
+        magic = i2c.read_reg(0x00, 1)[0]
+        s.check("D01", "probe/magic", magic == 0x5A, "0x%02x" % magic,
+                int((time.monotonic() - t0) * 1000))
+        t0 = time.monotonic()
+        ver = i2c.read_reg(reg("REG_VERSION"), 1)[0]
+        s.check("D02", "version", ver == D["AT32_MAP_VERSION"], "%d" % ver,
+                int((time.monotonic() - t0) * 1000))
+
+        def d03():
+            m, why = read_map_valid(i2c)
+            return m is not None, why
+        s.run("D03", "map 256 + crc + rom crc", d03)
+
+        def d04():
+            m, why = read_map_valid(i2c)
+            if m is None:
+                return False, why
+            # pointer increments: read a 4-byte window at 0x10
+            got = i2c.read_reg(reg("REG_TEMP"), 4)
+            want = m[reg("REG_TEMP"):reg("REG_TEMP") + 4]
+            return got == want, "%s vs %s" % (got.hex(), want.hex())
+        s.run("D04", "pointer increment", d04)
+
+        def d05():
+            m, why = read_map_valid(i2c)
+            if m is None:
+                return False, why
+            # read two bytes from the last address; the bridge wraps to 0
+            got = i2c.read_reg(0xFF, 2)
+            ok = got[0] == m[0xFF] and got[1] in (m[0x00], 0xFF)
+            return ok, got.hex()
+        s.run("D05", "pointer wrap", d05)
+
+        def d06():
+            before = i2c.read_reg(reg("REG_VERSION"), 1)[0]
+            i2c.write_reg(reg("REG_VERSION"), [0xAA])
+            time.sleep(0.3)
+            after = i2c.read_reg(reg("REG_VERSION"), 1)[0]
+            return after == before, "before=%d after=%d" % (before, after)
+        s.run("D06", "read-only write ignored", d06)
+
+        def d07():
+            i2c.write_reg(reg("REG_SPEED"), [2])
+            speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
+            i2c.write_reg(reg("REG_SPEED"), [0])
+            return speed in (0, 1), "speed=%d" % speed
+        s.run("D07", "invalid speed rejected", d07)
+
+        def d08():
+            i2c.write_reg(reg("REG_CMD"), [0x55])
+            time.sleep(0.5)
+            m, why = read_map_valid(i2c)
+            return m is not None, why
+        s.run("D08", "unknown command survival", d08)
+
+        def d09():
+            i2c.write_reg(reg("REG_CMD"), [D["CMD_RESCAN"]])
+            time.sleep(0.05)
+            i2c.write_reg(reg("REG_CMD"), [D["CMD_CLEAR_COUNTERS"]])
+            time.sleep(3.0)
+            m, why = read_map_valid(i2c)
+            return m is not None, why
+        s.run("D09", "command while busy", d09)
+
+        def d10():
+            seen = 0
+            for _ in range(64):
+                m, why = read_map_valid(i2c)
+                if m is None:
+                    return False, why
+                if m[reg("REG_SEQ")] & 1:
+                    return False, "odd seq %d" % m[reg("REG_SEQ")]
+                seen += 1
+                time.sleep(0.05)
+            return True, "%d snapshots" % seen
+        s.run("D10", "torn snapshot check", d10)
+
+        def d11():
+            a = i2c.read_reg(reg("REG_CYCLE_L"), 2)
+            time.sleep(3.5)
+            b = i2c.read_reg(reg("REG_CYCLE_L"), 2)
+            ca = a[0] | (a[1] << 8)
+            cb = b[0] | (b[1] << 8)
+            return ((cb - ca) & 0xFFFF) > 0, "%d -> %d" % (ca, cb)
+        s.run("D11", "cycle advances", d11)
+
+        def d12():
+            m, why = read_map_valid(i2c)
+            if m is None:
+                return False, why
+            health = m[reg("REG_HEALTH")]
+            err = m[reg("REG_ERR_BUS")]
+            return True, "health=0x%02x err_bus=%d" % (health, err)
+        s.run("D12", "health readable", d12)
+
+        def d13():
+            i2c.write_reg(reg("REG_SPEED"), [1])
+            time.sleep(0.3)
+            speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
+            m, why = read_map_valid(i2c)
+            i2c.write_reg(reg("REG_SPEED"), [0])
+            time.sleep(0.2)
+            return speed == 1 and m is not None, \
+                "speed=%d %s" % (speed, why if m is None else "map ok")
+        s.run("D13", "400 kHz path", d13)
+    finally:
+        i2c.close()
+
+
+# ---------------------------------------------------------------- driver
+
+def _ioc(direction, nr, size):
+    return (direction << 30) | (size << 16) | (ord("W") << 8) | nr
+
+
+AT32_IOC_DS2431_WINDOW = _ioc(3, 6, 34)  # _IOWR('W', 6, window), size 34
+AT32_IOC_DS2413_READ = _ioc(2, 4, 1)    # _IOR('W', 4, __u8)
+AT32_IOC_DS2413_WRITE = _ioc(1, 5, 1)   # _IOW('W', 5, __u8)
+
+
+def ds2431_window(fd, offset, length):
+    import ctypes as C
+    class Win(C.Structure):
+        _fields_ = [("offset", C.c_uint8), ("len", C.c_uint8),
+                    ("data", C.c_uint8 * 32)]
+    w = Win(offset, length)
+    do_ioctl(fd, AT32_IOC_DS2431_WINDOW, ctypes.addressof(w))
+    return bytes(w.data[:length])
+
+
+def ds2431_read_all(fd):
+    out = bytearray()
+    for off in range(0, 128, 32):
+        out += ds2431_window(fd, off, 32)
+    return bytes(out)
+
+
+def ds2413_read(fd):
+    import ctypes as C
+    v = C.c_uint8(0)
+    do_ioctl(fd, AT32_IOC_DS2413_READ, C.addressof(v))
+    return v.value
+
+
+def ds2413_write(fd, value):
+    import ctypes as C
+    v = C.c_uint8(value)
+    do_ioctl(fd, AT32_IOC_DS2413_WRITE, C.addressof(v))
+
+
+def read_file(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def suite_driver(s):
+    fd = os.open(RAW_DEV, os.O_RDWR)
+    try:
+        def d20():
+            with open(SYSFS + "/version") as fh:
+                v = int(fh.read().strip())
+            with open(SYSFS + "/devices") as fh:
+                dev = fh.read().strip()
+            return v == D["AT32_MAP_VERSION"] and "devices=" in dev, \
+                "version=%d %s" % (v, dev)
+        s.run("V20", "sysfs version/devices", d20)
+
+        def d21():
+            temps = []
+            for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+                if "temperature" in files:
+                    with open(os.path.join(root, "temperature")) as fh:
+                        temps.append(int(fh.read().strip()))
+            ok = len(temps) == 7 and all(-55000 < t < 125000 for t in temps)
+            return ok, "%d temps %s" % (len(temps), temps)
+        s.run("V21", "7 DS18B20 temperatures", d21)
+
+        def d22():
+            a = ds2431_read_all(fd)
+            b = ds2431_read_all(fd)
+            return a == b, "md5 %s" % __import__("hashlib").md5(a).hexdigest()
+        s.run("V22", "DS2431 windows stable", d22)
+
+        def d23():
+            v = ds2413_read(fd)
+            # latch bits are at 1 and 3 on this bench
+            latches = ((v >> 1) & 1) | (((v >> 3) & 1) << 1)
+            return v in (0xf0, 0xd2, 0x78, 0x5a), "0x%02x latches=%d" % (v, latches)
+        s.run("V23", "DS2413 state", d23)
+
+        def d24():
+            orig = ds2413_read(fd)
+            ol = ((orig >> 1) & 1) | (((orig >> 3) & 1) << 1)
+            seen = {}
+            for v in range(4):
+                ds2413_write(fd, v)
+                time.sleep(0.35)
+                seen[v] = ds2413_read(fd)
+            ds2413_write(fd, ol)
+            time.sleep(0.35)
+            restored = ds2413_read(fd)
+            mapping = {0: 0xf0, 1: 0xd2, 2: 0x78, 3: 0x5a}
+            ok = all(seen[v] == mapping[v] for v in range(4))
+            return ok and restored == orig, "seen=%s restored=0x%02x" % \
+                ({k: "0x%02x" % v for k, v in seen.items()}, restored)
+        s.run("V24", "DS2413 output 0..3", d24)
+
+        def d25():
+            with open(SYSFS + "/pio") as fh:
+                v = fh.read().strip()
+            return v.startswith("0x"), v
+        s.run("V25", "sysfs pio", d25)
+
+        def d26():
+            with open(SYSFS + "/reset", "w") as fh:
+                fh.write("1")
+            time.sleep(3.0)
+            with open(SYSFS + "/version") as fh:
+                v = int(fh.read().strip())
+            return v == D["AT32_MAP_VERSION"], "version=%d" % v
+        s.run("V26", "bridge reset recovery", d26)
+    finally:
+        os.close(fd)
+
+
+# ---------------------------------------------------------------- fuse
+
+def suite_fuse(s):
+    eep = None
+    for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+        if "eeprom" in files:
+            eep = os.path.join(root, "eeprom")
+            break
+    state = None
+    output = None
+    for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+        if "state" in files:
+            state = os.path.join(root, "state")
+            output = os.path.join(root, "output")
+            break
+
+    def f30():
+        if not eep:
+            return False, "no eeprom"
+        sh(["systemctl", "restart", "1wirefs.service"], 30)
+        time.sleep(2)
+        t0 = time.monotonic()
+        a = read_file(eep)
+        t1 = time.monotonic()
+        b = read_file(eep)
+        t2 = time.monotonic()
+        cold = int((t1 - t0) * 1000)
+        warm = int((t2 - t1) * 1000)
+        return len(a) == 128 and a == b and cold < 5000 and warm < 300, \
+            "len=%d cold=%dms warm=%dms" % (len(a), cold, warm)
+    s.run("F30", "EEPROM cold/warm + stable", f30)
+
+    def f31():
+        if not eep:
+            return False, "no eeprom"
+        try:
+            with open(eep, "wb") as fh:
+                fh.write(b"\x00" * 8)
+        except OSError as exc:
+            return exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM), \
+                "errno=%d" % exc.errno
+        return False, "write unexpectedly succeeded"
+    s.run("F31", "EEPROM read-only", f31)
+
+    def f32():
+        if not state:
+            return False, "no state"
+        vals = []
+        t0 = time.monotonic()
+        for _ in range(10):
+            vals.append(read_file(state).strip())
+        ms = (time.monotonic() - t0) * 1000 / 10
+        return len(set(vals)) == 1 and ms < 250, "%s avg=%.0fms" % (vals[0], ms)
+    s.run("F32", "state latency/stable", f32)
+
+    def f33():
+        import concurrent.futures as cf
+        errors = []
+        temps = []
+        if os.path.isdir(FUSE_ROOT + "/devices"):
+            for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+                if "temperature" in files:
+                    temps.append(os.path.join(root, "temperature"))
+
+        def work(n):
+            for _ in range(n):
+                try:
+                    for p in temps:
+                        read_file(p)
+                    if state:
+                        read_file(state)
+                except OSError as exc:
+                    errors.append(str(exc))
+
+        with cf.ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(work, [20] * 8))
+        return not errors, "errors=%d" % len(errors)
+    s.run("F33", "8 concurrent readers", f33)
+
+    def f34():
+        out = {}
+        for name in ("version", "devices", "health", "speed"):
+            try:
+                out[name] = read_file(os.path.join(FUSE_ROOT, "bridge", name)).strip().decode()
+            except OSError as exc:
+                return False, "%s: %s" % (name, exc)
+        return out["version"] == str(D["AT32_MAP_VERSION"]), str(out)
+    s.run("F34", "bridge files", f34)
+
+
+# ---------------------------------------------------------------- fault
+
+def arm_fault(i2c, code):
+    # The unlock key and the code must be in one frame: the window is 10 ms.
+    i2c.write_reg(reg("REG_FAULT"), [0xA5, code])
+
+
+def suite_fault(s):
+    i2c = I2C()
+    codes = [
+        (1, "bit flip"), (3, "skip byte"), (4, "extra frame"),
+        (5, "drop frame"), (8, "stall"), (9, "abort"),
+        (10, "manager stall"),
+    ]
+    try:
+        for code, name in codes:
+            def one(code=code):
+                arm_fault(i2c, code)
+                time.sleep(2.0)
+                deadline = time.monotonic() + 6
+                why = "no map"
+                while time.monotonic() < deadline:
+                    try:
+                        m = i2c.read_map()
+                        ok, why = map_valid(m)
+                        if ok:
+                            return True, "recovered"
+                    except OSError as exc:
+                        why = str(exc)
+                    time.sleep(0.25)
+                return False, why
+            s.run("X%02d" % code, "fault %s" % name, one)
+    finally:
+        i2c.close()
+
+
+# ---------------------------------------------------------------- soak
+
+def suite_soak(s, minutes):
+    deadline = time.monotonic() + minutes * 60
+    temps = []
+    state = None
+    eep = None
+    for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+        if "temperature" in files:
+            temps.append(os.path.join(root, "temperature"))
+        if "state" in files:
+            state = os.path.join(root, "state")
+        if "eeprom" in files:
+            eep = os.path.join(root, "eeprom")
+    raw = os.path.join(SYSFS, "raw")
+    lat = {"temp": [], "state": [], "raw": [], "eeprom": []}
+    errors = {"temp": 0, "state": 0, "raw": 0, "eeprom": 0}
+    stop = threading.Event()
+    lock = threading.Lock()
+
+    def worker(name, path, period):
+        while not stop.is_set():
+            t0 = time.monotonic()
+            try:
+                if name == "temp":
+                    for p in temps:
+                        read_file(p)
+                else:
+                    read_file(path)
+                ok = True
+            except OSError:
+                ok = False
+            dt = (time.monotonic() - t0) * 1000
+            with lock:
+                if ok:
+                    if len(lat[name]) < 200000:
+                        lat[name].append(dt)
+                else:
+                    errors[name] += 1
+            time.sleep(period)
+
+    threads = []
+    if temps:
+        threads.append(threading.Thread(target=worker, args=("temp", None, 0.2), daemon=True))
+    if state:
+        threads.append(threading.Thread(target=worker, args=("state", state, 0.2), daemon=True))
+    if eep:
+        threads.append(threading.Thread(target=worker, args=("eeprom", eep, 0.5), daemon=True))
+    if os.path.exists(raw):
+        threads.append(threading.Thread(target=worker, args=("raw", raw, 0.2), daemon=True))
+    for t in threads:
+        t.start()
+
+    rss0 = fuse_rss()
+    dmesg0 = dmesg_errors()
+    while time.monotonic() < deadline:
+        time.sleep(5)
+    stop.set()
+    for t in threads:
+        t.join(timeout=5)
+    rss1 = fuse_rss()
+    dmesg1 = dmesg_errors()
+
+    def stats(v):
+        if not v:
+            return {}
+        v = sorted(v)
+        def pct(p):
+            return v[min(len(v) - 1, int(len(v) * p))]
+        return {"n": len(v), "p50": round(pct(0.50), 1),
+                "p95": round(pct(0.95), 1), "p99": round(pct(0.99), 1),
+                "max": round(v[-1], 1)}
+
+    detail = {
+        "minutes": minutes,
+        "errors": errors,
+        "latency_ms": {k: stats(v) for k, v in lat.items()},
+        "fuse_rss_kb": [rss0, rss1],
+        "dmesg_new": len(dmesg1) - len(dmesg0),
+        "failed_units": failed_units(),
+    }
+    ok = sum(errors.values()) == 0 and len(dmesg1) <= len(dmesg0) and \
+        detail["failed_units"] == 0
+    if rss0 and rss1:
+        ok = ok and rss1 <= rss0 * 1.15 + 4096
+    s.check("S01", "soak %d min" % minutes, ok, json.dumps(detail))
+
+
+def fuse_rss():
+    p = sh(["systemctl", "show", "-p", "MainPID", "--value", "1wirefs.service"])
+    if not p or p.returncode != 0:
+        return 0
+    pid = p.stdout.strip()
+    if not pid or pid == "0":
+        return 0
+    try:
+        with open("/proc/%s/status" % pid) as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
+
+def dmesg_errors():
+    p = sh(["dmesg"], timeout=15)
+    if not p:
+        return []
+    bad = []
+    for line in p.stdout.splitlines():
+        low = line.lower()
+        if any(k in low for k in ("oops", "panic", "bug:", "warn",
+                                  "call trace", "hung task", "i/o error")):
+            bad.append(line)
+    return bad
+
+
+def failed_units():
+    p = sh(["systemctl", "--failed", "--no-legend"], timeout=15)
+    if not p:
+        return -1
+    return len([l for l in p.stdout.splitlines() if l.strip()])
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("modes", nargs="*", default=["all"],
+                    choices=["all", "direct", "driver", "fuse", "fault", "soak"])
+    ap.add_argument("--minutes", type=int, default=20)
+    ap.add_argument("--json", default="")
+    ap.add_argument("--seed", type=int, default=1)
+    args = ap.parse_args()
+    random.seed(args.seed)
+    modes = args.modes or ["all"]
+    if "all" in modes:
+        modes = ["driver", "fuse", "direct", "fault", "soak"]
+
+    suites = []
+    for mode in modes:
+        print("\n== %s ==" % mode)
+        if mode == "soak":
+            s = Suite("soak")
+            suite_soak(s, args.minutes)
+            suites.append(s)
+            continue
+        s = Suite(mode)
+        if mode in ("direct", "fault"):
+            stop_fuse()
+            if not unbind_driver():
+                s.check("SETUP", "unbind driver", False)
+                suites.append(s)
+                start_fuse()
+                continue
+            try:
+                (suite_direct if mode == "direct" else suite_fault)(s)
+            finally:
+                bind_driver()
+                start_fuse()
+        elif mode == "driver":
+            (suite_driver)(s)
+        elif mode == "fuse":
+            (suite_fuse)(s)
+        suites.append(s)
+
+    total = sum(len(s.results) for s in suites)
+    failed = sum(1 for s in suites for r in s.results if not r["ok"])
+    print("\nSUMMARY: %d checks, %d failed" % (total, failed))
+    if args.json:
+        with open(args.json, "w") as fh:
+            json.dump({"when": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                       "host": os.uname().nodename,
+                       "suites": [{"name": s.name, "results": s.results} for s in suites],
+                       "total": total, "failed": failed}, fh, indent=2)
+        print("report: %s" % args.json)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -95,6 +95,13 @@ installed into `/boot/overlay-user/` and selected with
   writable.
 - `bridge/raw` is the full 256-byte map, read-only.
 
+## Hardware-in-the-loop tests
+
+`tests/hil/` contains the Armbian-side test suite (no RP2040): direct I2C
+conformance, driver/misc ioctls, FUSE/cache, fault injection and a soak run.
+See [`tests/hil/README.md`](tests/hil/README.md).  The optional logic-analyzer
+helper uses a Saleae Logic (fx2lafw) with D0=1-Wire, D1=SDA, D2=SCL.
+
 ## Limitations
 
 - The stable driver reads the bridge's published snapshot. The firmware's

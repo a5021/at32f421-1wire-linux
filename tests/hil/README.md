@@ -1,0 +1,75 @@
+# HIL tests (Armbian, no RP2040)
+
+These tests exercise the deployed stack: Armbian I2C controller, `at32f421_w1`,
+`/dev/at32f421_raw` and the `1wirefs` FUSE mount.  RP2040 is not required.
+
+The logic analyzer is optional for the functional suite and is used for a few
+timing/bus captures (`la_capture.py`).  Bench wiring:
+
+| LA channel | Signal |
+|---|---|
+| D0 | 1-Wire (bridge PA10) |
+| D1 | I2C SDA |
+| D2 | I2C SCL |
+| GND | GND |
+
+## Run on the target
+
+Copy the repository to the target (or use the installed `/root` checkout) and:
+
+```sh
+python3 tests/hil/hil.py driver fuse
+python3 tests/hil/hil.py direct fault   # stops 1wirefs + unbinds the driver
+python3 tests/hil/hil.py soak --minutes 20 --json /tmp/soak.json
+```
+
+`direct`/`fault` restore the driver and `1wirefs` in a `finally` block.
+
+Useful environment variables:
+
+- `HIL_I2C_BUS` (default `3`)
+- `HIL_I2C_ADDR` (default `0x42`)
+- `HIL_RAW` (default `/dev/at32f421_raw`)
+- `HIL_FUSE` (default `/run/1wire`)
+
+## Logic analyzer
+
+From the Linux host with sigrok at `C:/tools/sigrok-cli`:
+
+```sh
+python3 tests/hil/la_capture.py capture i2c_read --ms 1200
+python3 tests/hil/la_capture.py decode C:/tools/hil_i2c_read.sr
+python3 tests/hil/la_capture.py stats C:/tools/hil_i2c_read.sr --rate 4m
+```
+
+`capture` runs while the test is started separately, for example:
+
+```sh
+python3 tests/hil/la_capture.py capture temp --ms 1500 &
+sleep 0.3
+cat /run/1wire/devices/28-*/temperature >/dev/null
+wait
+python3 tests/hil/la_capture.py decode C:/tools/hil_temp.sr
+```
+
+The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
+1-Wire).  `stats` measures SCL high/low/period from the D2 samples.
+
+## Coverage
+
+- `direct`: probe, version, 256-byte map + CRC + ROM CRC, pointer
+  increment/wrap, read-only writes, invalid speed/command, command while busy,
+  torn snapshots, cycle progress, health.
+- `driver`: sysfs, temperatures, DS2431 windows (md5), DS2413 state/output,
+  `pio`, bridge reset recovery.
+- `fuse`: EEPROM cold/warm read and cache stability, read-only EEPROM, state
+  latency, 8 concurrent readers, bridge files.
+- `fault`: `REG_FAULT` codes 1, 3, 4, 5, 8, 9, 10 and recovery.
+- `soak`: 20-minute mixed load; errors, p50/p95/p99/max latency, FUSE RSS,
+  new dmesg errors, failed units.
+
+## Known gaps (without RP2040)
+
+- No independent second I2C master.
+- No active bit-level injection beyond the firmware `REG_FAULT` codes.
+- Absolute SCL timing comes from the logic analyzer, not from the tester.
