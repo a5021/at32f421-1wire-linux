@@ -5,10 +5,16 @@ Requires=at32f421-w1.service
 
 [Service]
 Type=simple
+# A SIGKILL leaves a dead FUSE mount at /run/1wire; clear it before a restart
+# so systemd can create the directory and the daemon can mount again.
+ExecStartPre=-/bin/sh -c 'grep -q " /run/1wire " /proc/mounts && fusermount3 -uz /run/1wire || true'
+ExecStartPre=/bin/mkdir -p /run/1wire
 ExecStart=/usr/local/sbin/1wirefs --bus 3 --addr 0x42 --mount /run/1wire --foreground --allow-other
-RuntimeDirectory=1wire
+ExecStopPost=-/bin/sh -c 'grep -q " /run/1wire " /proc/mounts && fusermount3 -uz /run/1wire || true'
 Restart=on-failure
 RestartSec=2
+StartLimitIntervalSec=30
+StartLimitBurst=10
 
 [Install]
 WantedBy=multi-user.target

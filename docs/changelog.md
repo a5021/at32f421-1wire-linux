@@ -71,6 +71,19 @@
   failures and 270 ms worst case per iteration; DS2431 block reads and
   `output` values 0..3 verified; DS2431 write still times out.
 
+### HIL (Armbian, no RP2040)
+- Added `tests/hil/` with direct-I2C conformance, driver/misc, FUSE, fault,
+  lifecycle and soak modes, plus sigrok capture helpers.
+- Bench run: driver 7/7, FUSE 5/5, direct 13/13, fault 7/7, lifecycle 4/4.
+- 20-minute soak: 0 I/O errors, RSS +20 KB, 0 new dmesg errors; p99
+  state/raw ~50 ms, cached EEPROM < 1 ms.
+- Logic analyzer: I2C 100 kHz measured 10 µs period; 1-Wire reset 480.5 µs,
+  presence 157 µs, write-0 60.2 µs, write-1/read 5.5 µs.
+- Found and fixed `1wirefs.service`: `RuntimeDirectory=1wire` conflicted with
+  the FUSE mountpoint, so a SIGKILL left a dead mount and systemd failed with
+  `status=233/RUNTIME_DIRECTORY`.  The unit now clears a stale mount before
+  start and on stop.
+
 ### Investigated / not enabled
 - A full `w1_bus_master` + `w1_therm`/`w1_ds2431`/`w1_ds2413` binding was
   implemented and exercised against the bridge.  The bridge's raw Match ROM

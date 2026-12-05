@@ -1,0 +1,41 @@
+{
+  "when": "2026-12-05T18:47:02",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "lifecycle",
+      "results": [
+        {
+          "id": "L01",
+          "name": "restart at32f421-w1",
+          "ok": true,
+          "detail": "service restart",
+          "ms": 1245
+        },
+        {
+          "id": "L02",
+          "name": "SIGKILL 1wirefs -> restart",
+          "ok": true,
+          "detail": "systemd restarted 1wirefs",
+          "ms": 2340
+        },
+        {
+          "id": "L03",
+          "name": "module reload",
+          "ok": true,
+          "detail": "rmmod/modprobe",
+          "ms": 1931
+        },
+        {
+          "id": "L04",
+          "name": "FUSE restart",
+          "ok": true,
+          "detail": "FUSE restart",
+          "ms": 385
+        }
+      ]
+    }
+  ],
+  "total": 4,
+  "failed": 0
+}

@@ -1,0 +1,151 @@
+{
+  "when": "2026-12-05T18:22:08",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "direct",
+      "results": [
+        {
+          "id": "D01",
+          "name": "probe/magic",
+          "ok": true,
+          "detail": "0x5a",
+          "ms": 1
+        },
+        {
+          "id": "D02",
+          "name": "version",
+          "ok": true,
+          "detail": "8",
+          "ms": 0
+        },
+        {
+          "id": "D03",
+          "name": "map 256 + crc + rom crc",
+          "ok": true,
+          "detail": "",
+          "ms": 29
+        },
+        {
+          "id": "D04",
+          "name": "pointer increment",
+          "ok": true,
+          "detail": "bd01bf01 vs bd01bf01",
+          "ms": 29
+        },
+        {
+          "id": "D05",
+          "name": "pointer wrap",
+          "ok": true,
+          "detail": "ff5a",
+          "ms": 29
+        },
+        {
+          "id": "D06",
+          "name": "read-only write ignored",
+          "ok": true,
+          "detail": "before=8 after=8",
+          "ms": 301
+        },
+        {
+          "id": "D07",
+          "name": "invalid speed rejected",
+          "ok": true,
+          "detail": "speed=0",
+          "ms": 1
+        },
+        {
+          "id": "D08",
+          "name": "unknown command survival",
+          "ok": true,
+          "detail": "",
+          "ms": 529
+        },
+        {
+          "id": "D09",
+          "name": "command while busy",
+          "ok": true,
+          "detail": "",
+          "ms": 3092
+        },
+        {
+          "id": "D10",
+          "name": "torn snapshot check",
+          "ok": true,
+          "detail": "64 snapshots",
+          "ms": 5469
+        },
+        {
+          "id": "D11",
+          "name": "cycle advances",
+          "ok": true,
+          "detail": "2 -> 2",
+          "ms": 1502
+        },
+        {
+          "id": "D12",
+          "name": "health readable",
+          "ok": true,
+          "detail": "health=0x10 err_bus=0",
+          "ms": 39
+        }
+      ]
+    },
+    {
+      "name": "fault",
+      "results": [
+        {
+          "id": "X01",
+          "name": "fault bit flip",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2040
+        },
+        {
+          "id": "X03",
+          "name": "fault skip byte",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2041
+        },
+        {
+          "id": "X04",
+          "name": "fault extra frame",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2041
+        },
+        {
+          "id": "X05",
+          "name": "fault drop frame",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2052
+        },
+        {
+          "id": "X08",
+          "name": "fault stall",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2034
+        },
+        {
+          "id": "X09",
+          "name": "fault abort",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2040
+        },
+        {
+          "id": "X10",
+          "name": "fault manager stall",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2040
+        }
+      ]
+    }
+  ],
+  "total": 19,
+  "failed": 0
+}

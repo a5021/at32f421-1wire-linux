@@ -1,0 +1,102 @@
+{
+  "when": "2026-12-05T18:47:56",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "driver",
+      "results": [
+        {
+          "id": "V20",
+          "name": "sysfs version/devices",
+          "ok": true,
+          "detail": "version=8 devices=9 ds18b20=7",
+          "ms": 52
+        },
+        {
+          "id": "V21",
+          "name": "7 DS18B20 temperatures",
+          "ok": true,
+          "detail": "7 temps [27562, 27687, 27562, 27625, 27437, 27375, 27562]",
+          "ms": 219
+        },
+        {
+          "id": "V22",
+          "name": "DS2431 windows stable",
+          "ok": true,
+          "detail": "md5 0db035207013638c76c04769f5deb0aa",
+          "ms": 2188
+        },
+        {
+          "id": "V23",
+          "name": "DS2413 state",
+          "ok": true,
+          "detail": "0x5a latches=3",
+          "ms": 171
+        },
+        {
+          "id": "V24",
+          "name": "DS2413 output 0..3",
+          "ok": true,
+          "detail": "seen={0: '0xf0', 1: '0xd2', 2: '0x78', 3: '0x5a'} restored=0x5a",
+          "ms": 8120
+        },
+        {
+          "id": "V25",
+          "name": "sysfs pio",
+          "ok": true,
+          "detail": "0x5a",
+          "ms": 2
+        },
+        {
+          "id": "V26",
+          "name": "bridge reset recovery",
+          "ok": true,
+          "detail": "version=8",
+          "ms": 4050
+        }
+      ]
+    },
+    {
+      "name": "fuse",
+      "results": [
+        {
+          "id": "F30",
+          "name": "EEPROM cold/warm + stable",
+          "ok": true,
+          "detail": "len=128 cold=1196ms warm=2ms",
+          "ms": 3413
+        },
+        {
+          "id": "F31",
+          "name": "EEPROM read-only",
+          "ok": true,
+          "detail": "errno=13",
+          "ms": 0
+        },
+        {
+          "id": "F32",
+          "name": "state latency/stable",
+          "ok": true,
+          "detail": "b'0x5a' avg=4ms",
+          "ms": 35
+        },
+        {
+          "id": "F33",
+          "name": "8 concurrent readers",
+          "ok": true,
+          "detail": "errors=0",
+          "ms": 16821
+        },
+        {
+          "id": "F34",
+          "name": "bridge files",
+          "ok": true,
+          "detail": "{'version': '8', 'devices': 'devices=9 ds18b20=7', 'health': 'health=0x90 err_bus=0', 'speed': '100'}",
+          "ms": 81
+        }
+      ]
+    }
+  ],
+  "total": 12,
+  "failed": 0
+}
