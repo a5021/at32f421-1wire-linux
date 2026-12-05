@@ -64,6 +64,8 @@ The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
   `pio`, bridge reset recovery.
 - `fuse`: EEPROM cold/warm read and cache stability, read-only EEPROM, state
   latency, 8 concurrent readers, bridge files.
+- `lifecycle`: restart `at32f421-w1`, SIGKILL/restart `1wirefs`,
+  `rmmod/modprobe`, restart FUSE.
 - `fault`: `REG_FAULT` codes 1, 3, 4, 5, 8, 9, 10 and recovery.
 - `soak`: 20-minute mixed load; errors, p50/p95/p99/max latency, FUSE RSS,
   new dmesg errors, failed units.

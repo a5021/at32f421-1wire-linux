@@ -400,12 +400,14 @@ def suite_direct(s):
         s.run("D12", "health readable", d12)
 
         def d13():
-            i2c.write_reg(reg("REG_SPEED"), [1])
-            time.sleep(0.3)
-            speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
-            m, why = read_map_valid(i2c)
-            i2c.write_reg(reg("REG_SPEED"), [0])
-            time.sleep(0.2)
+            try:
+                i2c.write_reg(reg("REG_SPEED"), [1])
+                time.sleep(0.3)
+                speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
+                m, why = read_map_valid(i2c)
+            finally:
+                i2c.write_reg(reg("REG_SPEED"), [0])
+                time.sleep(0.2)
             return speed == 1 and m is not None, \
                 "speed=%d %s" % (speed, why if m is None else "map ok")
         s.run("D13", "400 kHz path", d13)
@@ -498,15 +500,17 @@ def suite_driver(s):
             orig = ds2413_read(fd)
             ol = ((orig >> 1) & 1) | (((orig >> 3) & 1) << 1)
             seen = {}
-            for v in range(4):
-                ds2413_write(fd, v)
+            try:
+                for v in range(4):
+                    ds2413_write(fd, v)
+                    time.sleep(0.35)
+                    seen[v] = ds2413_read(fd)
+            finally:
+                ds2413_write(fd, ol)
                 time.sleep(0.35)
-                seen[v] = ds2413_read(fd)
-            ds2413_write(fd, ol)
-            time.sleep(0.35)
             restored = ds2413_read(fd)
             mapping = {0: 0xf0, 1: 0xd2, 2: 0x78, 3: 0x5a}
-            ok = all(seen[v] == mapping[v] for v in range(4))
+            ok = all(seen.get(v) == mapping[v] for v in range(4))
             return ok and restored == orig, "seen=%s restored=0x%02x" % \
                 ({k: "0x%02x" % v for k, v in seen.items()}, restored)
         s.run("V24", "DS2413 output 0..3", d24)
@@ -617,6 +621,57 @@ def suite_fuse(s):
                 return False, "%s: %s" % (name, exc)
         return out["version"] == str(D["AT32_MAP_VERSION"]), str(out)
     s.run("F34", "bridge files", f34)
+
+
+# ---------------------------------------------------------------- lifecycle
+
+def suite_lifecycle(s):
+    def healthy():
+        try:
+            with open(SYSFS + "/version") as fh:
+                ver = int(fh.read().strip())
+            with open(os.path.join(FUSE_ROOT, "bridge", "version")) as fh:
+                fver = int(fh.read().strip())
+            return ver == D["AT32_MAP_VERSION"] and fver == ver
+        except (OSError, ValueError):
+            return False
+
+    def l01():
+        sh(["systemctl", "restart", "at32f421-w1.service"], timeout=30)
+        time.sleep(1.0)
+        start_fuse()
+        return healthy(), "service restart"
+    s.run("L01", "restart at32f421-w1", l01)
+
+    def l02():
+        sh(["systemctl", "kill", "-s", "KILL", "1wirefs.service"], timeout=15)
+        for _ in range(50):
+            time.sleep(0.2)
+            if healthy():
+                return True, "systemd restarted 1wirefs"
+        return False, "FUSE did not come back"
+    s.run("L02", "SIGKILL 1wirefs -> restart", l02)
+
+    def l03():
+        stop_fuse()
+        sh(["rmmod", "at32f421_w1"], timeout=30)
+        time.sleep(0.5)
+        sh(["systemctl", "restart", "at32f421-w1.service"], timeout=30)
+        time.sleep(1.0)
+        if not wait_file(SYSFS + "/version", 10):
+            return False, "client did not bind"
+        start_fuse()
+        return healthy(), "rmmod/modprobe"
+    s.run("L03", "module reload", l03)
+
+    def l04():
+        sh(["systemctl", "restart", "1wirefs.service"], timeout=30)
+        for _ in range(50):
+            time.sleep(0.1)
+            if healthy():
+                return True, "FUSE restart"
+        return False, "FUSE did not mount"
+    s.run("L04", "FUSE restart", l04)
 
 
 # ---------------------------------------------------------------- fault
@@ -785,7 +840,8 @@ def failed_units():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("modes", nargs="*", default=["all"],
-                    choices=["all", "direct", "driver", "fuse", "fault", "soak"])
+                    choices=["all", "direct", "driver", "fuse", "lifecycle",
+                             "fault", "soak"])
     ap.add_argument("--minutes", type=int, default=20)
     ap.add_argument("--json", default="")
     ap.add_argument("--seed", type=int, default=1)
@@ -793,7 +849,7 @@ def main():
     random.seed(args.seed)
     modes = args.modes or ["all"]
     if "all" in modes:
-        modes = ["driver", "fuse", "direct", "fault", "soak"]
+        modes = ["driver", "fuse", "lifecycle", "direct", "fault", "soak"]
 
     suites = []
     for mode in modes:
@@ -817,9 +873,11 @@ def main():
                 bind_driver()
                 start_fuse()
         elif mode == "driver":
-            (suite_driver)(s)
+            suite_driver(s)
         elif mode == "fuse":
-            (suite_fuse)(s)
+            suite_fuse(s)
+        elif mode == "lifecycle":
+            suite_lifecycle(s)
         suites.append(s)
 
     total = sum(len(s.results) for s in suites)

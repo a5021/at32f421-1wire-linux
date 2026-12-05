@@ -1,15 +1,18 @@
 PYTHON ?= python3
 MINUTES ?= 20
 
-.PHONY: all driver fuse direct fault soak clean
+.PHONY: all driver fuse lifecycle direct fault soak clean
 
-all: driver fuse direct fault
+all: driver fuse lifecycle direct fault
 
 driver:
 	$(PYTHON) hil.py driver --json /tmp/hil-driver.json
 
 fuse:
 	$(PYTHON) hil.py fuse --json /tmp/hil-fuse.json
+
+lifecycle:
+	$(PYTHON) hil.py lifecycle --json /tmp/hil-lifecycle.json
 
 direct:
 	$(PYTHON) hil.py direct --json /tmp/hil-direct.json
