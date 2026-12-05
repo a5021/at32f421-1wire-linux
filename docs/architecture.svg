@@ -90,7 +90,6 @@
   <line x1="650" y1="297" x2="650" y2="378" stroke="#455a64" stroke-width="2.5"
         marker-end="url(#arrow)"/>
   <text x="662" y="330" class="arrow">I2C3 · 0x42 · 100 kHz</text>
-  <text x="662" y="346" class="small">400 kHz possible with 2.2 kΩ pull-ups</text>
 
   <!-- ================= kernel ================= -->
   <rect x="20" y="350" width="1160" height="215" rx="16"
