@@ -56,10 +56,24 @@ Capture `captures/hil_1wire.sr` (1.5 s, 4 MHz):
 
 ### I2C @ 400 kHz
 
-The functional 400 kHz path passed. A second logic-analyzer capture at that
-moment showed no activity on D1/D2 (only D0/1-Wire), so the absolute 400 kHz
-SCL measurement was not captured; the probes need to be re-checked before a
-repeat.
+D1/D2 are connected; the earlier empty captures were too short relative to
+sigrok's USB startup and missed the 12 short `i2cget` transactions.  A
+continuous 6 s load captured the bus correctly.
+
+Setting `bridge/speed=400` only changes the bridge's slave timing register;
+the RK3566 I2C controller remains at its device-tree clock.  A capture taken
+while the register read back `400` still measured **100 kHz**:
+
+```
+bridge/speed = 400
+SCL period median = 10.000 us -> 100.0 kHz
+i2c: Address write 42, Data write 01, Address read 42, Data read 08
+```
+
+`i2cdetect -F 3` shows no `I2C_TIMING` ioctl, so a true 400 kHz host test
+needs an overlay/DT change (`clock-frequency = <400000>` on
+`/i2c@fe5c0000`) and a reboot.  The current `direct` D13 check therefore
+verifies the register/manager path, not the host bus frequency.
 
 ## Soak — 20 minutes
 
@@ -96,7 +110,6 @@ and `L04` FUSE restart all PASS.
 
 ## Notes / gaps
 
-- The 400 kHz functional path passes; an absolute 400 kHz SCL capture was not
-  obtained because the I2C probes stopped showing activity on D1/D2 mid-run
-  (only D0/1-Wire remained).  Re-check the probes before repeating.
+- The RK3566 host bus runs at 100 kHz; the bridge speed register alone does
+  not change it.  True 400 kHz needs a DT `clock-frequency` change.
 - DS2431 writes remain out of scope (FUSE read-only, raw ioctl experimental).

@@ -78,7 +78,9 @@
 - 20-minute soak: 0 I/O errors, RSS +20 KB, 0 new dmesg errors; p99
   state/raw ~50 ms, cached EEPROM < 1 ms.
 - Logic analyzer: I2C 100 kHz measured 10 µs period; 1-Wire reset 480.5 µs,
-  presence 157 µs, write-0 60.2 µs, write-1/read 5.5 µs.
+  presence 157 µs, write-0 60.2 µs, write-1/read 5.5 µs.  `bridge/speed=400`
+  does not change the RK3566 host clock (still 100 kHz); a true 400 kHz run
+  needs a DT `clock-frequency` change.
 - Found and fixed `1wirefs.service`: `RuntimeDirectory=1wire` conflicted with
   the FUSE mountpoint, so a SIGKILL left a dead mount and systemd failed with
   `status=233/RUNTIME_DIRECTORY`.  The unit now clears a stale mount before

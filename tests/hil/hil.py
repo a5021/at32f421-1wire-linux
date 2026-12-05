@@ -410,7 +410,7 @@ def suite_direct(s):
                 time.sleep(0.2)
             return speed == 1 and m is not None, \
                 "speed=%d %s" % (speed, why if m is None else "map ok")
-        s.run("D13", "400 kHz path", d13)
+        s.run("D13", "speed=400 register path", d13)
     finally:
         i2c.close()
 

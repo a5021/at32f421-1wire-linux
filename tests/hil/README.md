@@ -75,3 +75,12 @@ The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
 - No independent second I2C master.
 - No active bit-level injection beyond the firmware `REG_FAULT` codes.
 - Absolute SCL timing comes from the logic analyzer, not from the tester.
+- The RK3566 host bus is 100 kHz by default.  `bridge/speed=400` changes the
+  bridge slave timing, not the host clock; a true 400 kHz run needs a DT
+  `clock-frequency = <400000>` change.
+
+## Capture timing
+
+sigrok needs roughly a second to start sampling after the process is spawned.
+Short captures of a few `i2cget` calls can miss the traffic entirely; drive a
+continuous load for several seconds when capturing the I2C bus.
