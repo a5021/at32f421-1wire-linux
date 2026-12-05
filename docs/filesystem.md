@@ -40,9 +40,13 @@ ordinal; the ROM order follows the bridge's device ordinal.
   with the kernel I2C client for address `0x42`.
 - Otherwise `1wirefs` reads the map directly from `/dev/i2c-N`.
 - The map CRC is validated before every use; a corrupt snapshot is retried.
-- DS2431 block reads/writes and DS2413 PIO use `/dev/at32f421_raw` (the
+- DS2431 block reads/writes and DS2413 `output` use `/dev/at32f421_raw` (the
   `at32f421_w1` misc device).  Without it those files fall back to the map:
-  DS2431 block 0 only, no writes, no PIO.
+  DS2431 block 0 only, no writes.
+- DS2413 `state` reads the driver's `/sys/bus/i2c/devices/<bus>-0042/pio`
+  attribute.  The bridge samples the PIO byte once per cycle and mirrors it
+  into the raw-mailbox RX window, so this is a short register read with no
+  1-Wire transaction.
 - DS2431 block writes are block-aligned (8 bytes); the firmware runs the
   write/verify/copy sequence and the driver waits for `REG_CMD` completion.
 

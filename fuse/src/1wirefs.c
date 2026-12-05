@@ -358,7 +358,10 @@ static int resolve(const char *path, struct resolved *r)
 			}
 		} else if (r->family == AT32_FAMILY_DS2413) {
 			if (!strcmp(file, "state")) {
-				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
+				if (bridge_sysfs_present())
+					snprintf(r->syspath, sizeof(r->syspath),
+						 "%s/%d-%04x/pio", SYSFS_I2C,
+						 g_opt.bus, g_opt.addr);
 				r->size = 64;
 				return 0;
 			}
@@ -460,6 +463,12 @@ static int fallback_device_file(const char *id, uint8_t family,
 			snprintf(text, sizeof(text), "%d\n", (int)(raw * 1000 / 16));
 	} else if (family == AT32_FAMILY_DS2431 && !strcmp(file, "eeprom")) {
 		return copy_out((const char *)&g_map.data[REG_EEPROM], 8, buf, size, off);
+	} else if (family == AT32_FAMILY_DS2413 && !strcmp(file, "state")) {
+		uint8_t value;
+
+		if (raw_ds2413_read(&value))
+			return -EIO;
+		snprintf(text, sizeof(text), "0x%02x\n", value);
 	} else {
 		return -ENOENT;
 	}
@@ -649,16 +658,6 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 				size = 8 - in;
 			memcpy(buf, block + in, size);
 			return (int)size;
-		}
-		if (r.family == AT32_FAMILY_DS2413 && !strcmp(r.name, "state")) {
-			uint8_t value;
-			char text[16];
-			int ret2 = raw_ds2413_read(&value);
-
-			if (ret2)
-				return ret2;
-			snprintf(text, sizeof(text), "0x%02x\n", value);
-			return copy_out(text, strlen(text), buf, size, off);
 		}
 	}
 

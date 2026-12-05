@@ -44,6 +44,21 @@
   PIO are unaffected.  The raw path has `RESET_AFTER` and the manager write
   command is in place for further hardware investigation.
 
+### Latency and robustness follow-up
+- Removed the pause/raw/reset session from the DS2431 and DS2413 paths.  They
+  now use one short raw-mailbox transaction; the firmware reinitialises the
+  1-Wire engine when it finishes, so the autonomous manager keeps running.
+- DS2413 `state` is sampled by the bridge once per cycle and served from
+  `/sys/.../pio` (about 35 ms), instead of a blocking ioctl per read.
+- `output` writes take about 1.2 s end to end.
+- Manager commands (`CMD=9`, `CMD=10/11`) are polled slowly after an initial
+  quiet window; hammering `REG_CMD` delayed dispatch.
+- The manager watchdog now also recovers a wedged 1-Wire pass in `MGR_WAIT`
+  after 8 s instead of ignoring idle waits forever.
+- Bench results: 120 iterations of all temperatures plus `state` with 0
+  failures and 270 ms worst case per iteration; DS2431 block reads and
+  `output` values 0..3 verified; DS2431 write still times out.
+
 ### Investigated / not enabled
 - A full `w1_bus_master` + `w1_therm`/`w1_ds2431`/`w1_ds2413` binding was
   implemented and exercised against the bridge.  The bridge's raw Match ROM

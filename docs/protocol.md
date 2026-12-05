@@ -84,6 +84,28 @@ The manager performs the 1-Wire write; the host does not need a raw
 transaction.  On the current bench the Write Scratchpad phase can stall, so
 this path is marked experimental.
 
+## DS2413 PIO
+
+The autonomous manager samples the single DS2413 with Skip ROM + `0xF5` once
+per cycle and stores the result in the last three bytes of the raw-mailbox RX
+window (bank 1):
+
+| Address | Meaning |
+|---------|---------|
+| `0x7D` | sample status (`0x00` = OK, `0xFF` = no DS2413, else `ow_status_t`) |
+| `0x7E` | raw PIO byte returned by the device |
+| `0x7F` | marker `0xA5` (the driver treats a different value as a stale window) |
+
+The driver exposes `0x7E` as `/sys/bus/i2c/devices/<bus>-0042/pio`, so a
+`state` read never performs a 1-Wire transaction.  A PIO write (`0x5A` +
+data + complement) still uses a raw mailbox transaction; the bridge answers
+`0xAA` on success.
+
+On the bench the raw byte tracks the written latch value 0..3 as
+`0xf0`, `0xd2`, `0x78`, `0x5a`.  `CMD=10`/`CMD=11` remain available in the
+firmware for a manager-scheduled PIO transaction but the Linux driver now
+uses the sampled value and the raw mailbox instead.
+
 ## Manager interaction
 
 The map-based driver leaves the autonomous manager running.  Raw DS2431

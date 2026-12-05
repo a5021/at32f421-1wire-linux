@@ -14,6 +14,7 @@
 #include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
@@ -144,218 +145,80 @@ static int at32_read_map(struct at32f421 *d)
 /* raw mailbox and DS2431/DS2413 helpers                               */
 /* ------------------------------------------------------------------ */
 
-static int at32_raw_xfer_locked(struct at32f421 *d, u8 ctrl, const u8 *tx,
-				u8 tx_len, u8 *rx, u8 rx_len, u16 pullup_ms,
-				u8 *flags_out, u8 *status_out)
+static int at32_raw_run(struct at32f421 *d, u8 ctrl, const u8 *tx,
+			u8 tx_len, u8 *rx, u8 rx_len, u16 pullup_ms,
+			unsigned int timeout_ms, u8 *flags_out, u8 *status_out)
 {
 	u8 bank = 1;
 	u8 hdr[4];
 	u8 start = (u8)(ctrl | MB_CTRL_START);
 	u8 flags = 0;
 	u8 status = OW_BUS_ERROR;
-	unsigned int wait_ms;
+	unsigned long deadline;
 	int ret;
-	int i;
 
 	if (tx_len > REG_RAW_TX_MAX || rx_len > REG_RAW_RX_MAX)
 		return -EINVAL;
 
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_BANK, &bank, 1);
-	if (ret)
-		goto out;
-
-	hdr[0] = tx_len;
-	hdr[1] = rx_len;
-	hdr[2] = (u8)(pullup_ms & 0xFFu);
-	hdr[3] = (u8)(pullup_ms >> 8);
-	ret = at32_write_retry(d, REG_RAW_TX_LEN, hdr, sizeof(hdr));
-	if (ret)
-		goto out_bank;
-
-	if (tx_len) {
+	if (!ret) {
+		hdr[0] = tx_len;
+		hdr[1] = rx_len;
+		hdr[2] = (u8)(pullup_ms & 0xFFu);
+		hdr[3] = (u8)(pullup_ms >> 8);
+		ret = at32_write_retry(d, REG_RAW_TX_LEN, hdr, sizeof(hdr));
+	}
+	if (!ret && tx_len)
 		ret = at32_write_retry(d, REG_RAW_TX, tx, tx_len);
-		if (ret)
-			goto out_bank;
-	}
-
-	ret = at32_write_retry(d, REG_RAW_CTRL, &start, 1);
+	if (!ret)
+		ret = at32_write_retry(d, REG_RAW_CTRL, &start, 1);
+	bank = 0;
+	(void)at32_write_retry(d, REG_BANK, &bank, 1);
+	mutex_unlock(&d->lock);
 	if (ret)
-		goto out_bank;
+		return ret;
 
-	if (ctrl & MB_CTRL_SEARCH)
-		wait_ms = 2000;
-	else if (ctrl & (MB_CTRL_PULLUP_ONLY | MB_CTRL_STRONG))
-		wait_ms = pullup_ms + AT32_RAW_WAIT_MS;
-	else
-		wait_ms = AT32_RAW_WAIT_MS;
-	msleep(wait_ms);
+	deadline = jiffies + msecs_to_jiffies(timeout_ms);
+	for (;;) {
+		msleep(20);
 
-	bank = 1;
-	ret = at32_write_retry(d, REG_BANK, &bank, 1);
-	if (ret)
-		goto out_bank;
-	ret = at32_read_retry(d, REG_RAW_FLAGS, &flags, 1);
-	if (ret)
-		goto out_bank;
-	if (!(flags & MB_FLAG_DONE)) {
-		if (!(ctrl & MB_CTRL_SEARCH)) {
-			ret = -ETIMEDOUT;
-			goto out_bank;
-		}
-		for (i = 0; i < 8; i++) {
-			msleep(1000);
-			bank = 1;
-			ret = at32_write_retry(d, REG_BANK, &bank, 1);
-			if (ret)
-				goto out_bank;
+		if (mutex_lock_interruptible(&d->lock))
+			return -ERESTARTSYS;
+		bank = 1;
+		if (at32_write_retry(d, REG_BANK, &bank, 1)) {
+			ret = -EIO;
+		} else {
 			ret = at32_read_retry(d, REG_RAW_FLAGS, &flags, 1);
-			if (ret)
-				goto out_bank;
-			if (flags & MB_FLAG_DONE)
-				break;
+			if (!ret && (flags & MB_FLAG_DONE)) {
+				ret = at32_read_retry(d, REG_RAW_STATUS,
+						      &status, 1);
+				if (!ret && rx_len)
+					ret = at32_read_retry(d, REG_RAW_RX,
+							      rx, rx_len);
+			}
 		}
-		if (!(flags & MB_FLAG_DONE)) {
-			ret = -ETIMEDOUT;
-			goto out_bank;
-		}
+		bank = 0;
+		(void)at32_write_retry(d, REG_BANK, &bank, 1);
+		mutex_unlock(&d->lock);
+
+		if (ret)
+			return ret;
+		if (flags & MB_FLAG_DONE)
+			break;
+		if (time_after(jiffies, deadline))
+			return -ETIMEDOUT;
 	}
 
-	ret = at32_read_retry(d, REG_RAW_STATUS, &status, 1);
-	if (ret)
-		goto out_bank;
-	if (rx_len) {
-		ret = at32_read_retry(d, REG_RAW_RX, rx, rx_len);
-		if (ret)
-			goto out_bank;
-	}
 	if (flags_out)
 		*flags_out = flags;
 	if (status_out)
 		*status_out = status;
-	ret = (status == OW_OK) ? 0 : -EIO;
-
-out_bank:
-	bank = 0;
-	(void)at32_write_retry(d, REG_BANK, &bank, 1);
-out:
-	return ret;
+	return (status == OW_OK) ? 0 : -EIO;
 }
 
-static int at32_wait_paused(struct at32f421 *d)
-{
-	/* The bridge only dispatches the latched command and reaches MGR_WAIT
-	 * between I2C frames; leave long quiet windows. */
-	for (int i = 0; i < 4; i++) {
-		u8 mgr;
-
-		msleep(2000);
-		if (!at32_read_retry(d, REG_MGR, &mgr, 1) && (mgr & 0x80u))
-			return 0;
-	}
-	return -ETIMEDOUT;
-}
-
-static int at32_session_begin(struct at32f421 *d)
-{
-	u8 pause = CMD_PAUSE;
-	u8 reset = CMD_SYSTEM_RESET;
-	int ret;
-
-	if (mutex_lock_interruptible(&d->lock))
-		return -ERESTARTSYS;
-	ret = at32_write_retry(d, REG_CMD, &pause, 1);
-	if (!ret)
-		ret = at32_wait_paused(d);
-	if (ret) {
-		/* A previous host transaction or a starved slave can leave the
-		 * manager unreachable.  Reset the bridge and try the pause once
-		 * more before giving up. */
-		(void)at32_write_retry(d, REG_CMD, &reset, 1);
-		msleep(1000);
-		ret = at32_write_retry(d, REG_CMD, &pause, 1);
-		if (!ret)
-			ret = at32_wait_paused(d);
-	}
-	if (ret)
-		mutex_unlock(&d->lock);
-	return ret;
-}
-
-static void at32_session_end(struct at32f421 *d)
-{
-	u8 cmd = CMD_SYSTEM_RESET;
-
-	(void)at32_write_retry(d, REG_CMD, &cmd, 1);
-	msleep(2000);
-	mutex_unlock(&d->lock);
-}
-
-static int at32_find_rom(struct at32f421 *d, u8 family, u8 *rom)
-{
-	u8 count = d->map[REG_DEVICES];
-
-	if (count > AT32_DEV_MAX)
-		count = AT32_DEV_MAX;
-	for (u8 i = 0; i < count; i++) {
-		const u8 *r = &d->map[REG_ROMS + 8u * i];
-
-		if (r[0] == family) {
-			memcpy(rom, r, 8);
-			return 0;
-		}
-	}
-	return -ENODEV;
-}
-
-static int at32_ds2431_read_locked(struct at32f421 *d, const u8 *rom,
-				   u8 block, u8 *data)
-{
-	u8 tx[4];
-	u16 addr = (u16)(block * 8u);
-
-	(void)rom;
-	/* The bus carries a single DS2431.  Skip ROM avoids the bridge's raw
-	 * Match ROM path, which is unreliable on this hardware; the DS18B20s
-	 * ignore the DS2431 commands. */
-	tx[0] = 0xCCu;
-	tx[1] = 0xF0u;                  /* Read Memory */
-	tx[2] = (u8)(addr & 0xFFu);
-	tx[3] = (u8)(addr >> 8);
-	return at32_raw_xfer_locked(d, MB_CTRL_START, tx, sizeof(tx), data, 8,
-				    0, NULL, NULL);
-}
-
-
-static int at32_ds2413_read_locked(struct at32f421 *d, const u8 *rom, u8 *val)
-{
-	u8 tx[2];
-
-	(void)rom;
-	/* Single DS2413: Skip ROM. */
-	tx[0] = 0xCCu;
-	tx[1] = 0xF5u;                  /* PIO Access Read */
-	return at32_raw_xfer_locked(d, MB_CTRL_START, tx, sizeof(tx), val, 1,
-				    0, NULL, NULL);
-}
-
-static int at32_ds2413_write_locked(struct at32f421 *d, const u8 *rom, u8 val)
-{
-	u8 tx[4];
-	u8 ack = 0;
-	u8 data = (u8)((val & 0x03u) | 0xFCu);
-	int ret;
-
-	(void)rom;
-	tx[0] = 0xCCu;
-	tx[1] = 0x5Au;                  /* PIO Access Write */
-	tx[2] = data;
-	tx[3] = (u8)~data;
-	ret = at32_raw_xfer_locked(d, MB_CTRL_START, tx, sizeof(tx), &ack, 1,
-				   0, NULL, NULL);
-	if (ret)
-		return ret;
-	return (ack == 0xAAu) ? 0 : -EIO;
-}
+static int at32_cmd_wait(struct at32f421 *d, unsigned int timeout_ms);
 
 static int at32_eeprom_write(struct at32f421 *d,
 			     const struct at32_ds2431_req *req)
@@ -363,7 +226,6 @@ static int at32_eeprom_write(struct at32f421 *d,
 	u8 tx[9];
 	u8 bank = 1;
 	u8 cmd = CMD_EEPROM_WRITE;
-	u8 state;
 	int ret;
 
 	memcpy(tx, req->data, 8);
@@ -371,62 +233,40 @@ static int at32_eeprom_write(struct at32f421 *d,
 
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
-
 	ret = at32_write_retry(d, REG_BANK, &bank, 1);
 	if (!ret)
 		ret = at32_write_retry(d, REG_RAW_TX, tx, sizeof(tx));
 	bank = 0;
 	(void)at32_write_retry(d, REG_BANK, &bank, 1);
-	{
-		u8 check = 0xFF;
-
-		(void)at32_read_retry(d, REG_BANK, &check, 1);
-		dev_dbg(&d->client->dev, "eeprom write: bank=%u tx_ret=%d\n",
-			 check, ret);
-	}
 	if (!ret)
 		ret = at32_write_retry(d, REG_CMD, &cmd, 1);
-	if (ret) {
-		mutex_unlock(&d->lock);
-		return ret;
-	}
-	{
-		u8 check = 0xFF;
-
-		(void)at32_read_retry(d, REG_CMD, &check, 1);
-		dev_dbg(&d->client->dev, "eeprom write: cmd after write=0x%02x\n",
-			 check);
-	}
-
-	/* Wait until the slave has copied the staged block (0x40), then the
-	 * manager runs the DS2431 write/verify/copy state machine. */
-	for (int i = 0; i < 20; i++) {
-		msleep(100);
-		if (at32_read_retry(d, REG_CMD, &state, 1))
-			continue;
-		if (state == 0x40u)
-			break;
-		if (state == 0x80u) {
-			mutex_unlock(&d->lock);
-			return 0;
-		}
-		if (state == 0x81u) {
-			mutex_unlock(&d->lock);
-			return -EIO;
-		}
-	}
 	mutex_unlock(&d->lock);
+	if (ret)
+		return ret;
 
-	for (int i = 0; i < 100; i++) {
-		msleep(100);
+	return at32_cmd_wait(d, 12000);
+}
+
+/* Wait for a manager command.  The bridge only dispatches a command between
+ * I2C frames and only starts it at its inter-cycle wait, so hammering REG_CMD
+ * actually delays it: leave an initial quiet window and then poll slowly. */
+static int at32_cmd_wait(struct at32f421 *d, unsigned int timeout_ms)
+{
+	unsigned long deadline = jiffies + msecs_to_jiffies(timeout_ms);
+	u8 state = 0;
+
+	msleep(300);
+	for (;;) {
 		if (at32_read_retry(d, REG_CMD, &state, 1))
-			continue;
+			return -EIO;
 		if (state == 0x80u)
 			return 0;
 		if (state == 0x81u)
 			return -EIO;
+		if (time_after(jiffies, deadline))
+			return -ETIMEDOUT;
+		msleep(200);
 	}
-	return -ETIMEDOUT;
 }
 
 static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -434,7 +274,6 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	struct at32f421 *d = container_of(file->private_data, struct at32f421,
 					  misc);
 	struct at32_ds2431_req req;
-	u8 rom[8];
 	u8 val;
 	int ret;
 
@@ -446,13 +285,10 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		if (raw.tx_len > REG_RAW_TX_MAX || raw.rx_len > REG_RAW_RX_MAX)
 			return -EINVAL;
-		ret = at32_session_begin(d);
-		if (ret)
-			return ret;
-		ret = at32_raw_xfer_locked(d, raw.ctrl, raw.tx, raw.tx_len,
-					   raw.rx, raw.rx_len, raw.pullup_ms,
-					   &raw.flags, &raw.status);
-		at32_session_end(d);
+		ret = at32_raw_run(d, raw.ctrl, raw.tx, raw.tx_len,
+				   raw.rx, raw.rx_len, raw.pullup_ms,
+				   (unsigned int)raw.pullup_ms + 5000u,
+				   &raw.flags, &raw.status);
 		if (copy_to_user((void __user *)arg, &raw, sizeof(raw)))
 			return -EFAULT;
 		return ret;
@@ -462,18 +298,17 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		if (req.block >= 16)
 			return -EINVAL;
-		ret = at32_session_begin(d);
-		if (ret)
-			return ret;
-		ret = at32_read_map_locked(d);
-		if (!ret)
-			ret = at32_find_rom(d, AT32_FAMILY_DS2431, rom);
-		if (ret) {
-			at32_session_end(d);
-			return ret;
+		{
+			u8 tx[4];
+			u16 addr = (u16)(req.block * 8u);
+
+			tx[0] = 0xCCu;
+			tx[1] = 0xF0u;
+			tx[2] = (u8)(addr & 0xFFu);
+			tx[3] = (u8)(addr >> 8);
+			ret = at32_raw_run(d, MB_CTRL_START, tx, 4, req.data, 8,
+					   0, 5000, NULL, NULL);
 		}
-		ret = at32_ds2431_read_locked(d, rom, req.block, req.data);
-		at32_session_end(d);
 		if (ret)
 			return ret;
 		return copy_to_user((void __user *)arg, &req, sizeof(req)) ?
@@ -484,38 +319,33 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		if (req.block >= 16)
 			return -EINVAL;
 		return at32_eeprom_write(d, &req);
-	case AT32_IOC_DS2413_READ:
-		ret = at32_session_begin(d);
-		if (ret)
-			return ret;
-		ret = at32_read_map_locked(d);
-		if (!ret)
-			ret = at32_find_rom(d, AT32_FAMILY_DS2413, rom);
-		if (ret) {
-			at32_session_end(d);
-			return ret;
-		}
-		ret = at32_ds2413_read_locked(d, rom, &val);
-		at32_session_end(d);
+	case AT32_IOC_DS2413_READ: {
+		u8 tx[2] = { 0xCCu, 0xF5u };
+
+		ret = at32_raw_run(d, MB_CTRL_START, tx, 2, &val, 1, 0, 5000,
+				   NULL, NULL);
 		if (ret)
 			return ret;
 		return copy_to_user((void __user *)arg, &val, 1) ? -EFAULT : 0;
-	case AT32_IOC_DS2413_WRITE:
+	}
+	case AT32_IOC_DS2413_WRITE: {
+		u8 tx[4];
+		u8 ack = 0;
+		u8 data;
+
 		if (copy_from_user(&val, (void __user *)arg, 1))
 			return -EFAULT;
-		ret = at32_session_begin(d);
+		data = (u8)((val & 0x03u) | 0xFCu);
+		tx[0] = 0xCCu;
+		tx[1] = 0x5Au;
+		tx[2] = data;
+		tx[3] = (u8)~data;
+		ret = at32_raw_run(d, MB_CTRL_START, tx, 4, &ack, 1, 0, 5000,
+				   NULL, NULL);
 		if (ret)
 			return ret;
-		ret = at32_read_map_locked(d);
-		if (!ret)
-			ret = at32_find_rom(d, AT32_FAMILY_DS2413, rom);
-		if (ret) {
-			at32_session_end(d);
-			return ret;
-		}
-		ret = at32_ds2413_write_locked(d, rom, val);
-		at32_session_end(d);
-		return ret;
+		return (ack == 0xAAu) ? 0 : -EIO;
+	}
 	default:
 		return -ENOTTY;
 	}
@@ -594,6 +424,34 @@ static ssize_t health_show(struct device *dev, struct device_attribute *attr,
 	return sysfs_emit(buf, "health=0x%02x err_bus=%u\n", health, err_bus);
 }
 static DEVICE_ATTR_RO(health);
+
+/* DS2413 PIO state sampled by the bridge once per autonomous cycle.  The
+ * firmware mirrors it into the last bytes of the raw-mailbox RX window, so
+ * this is a short register read with no 1-Wire transaction and no stall. */
+static ssize_t pio_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 bank = 1;
+	u8 info[3] = { 0 };
+	int ret;
+
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_BANK, &bank, 1);
+	if (!ret)
+		ret = at32_read_retry(d, REG_RAW_RX + REG_RAW_RX_MAX - 3u,
+				      info, sizeof(info));
+	bank = 0;
+	(void)at32_write_retry(d, REG_BANK, &bank, 1);
+	mutex_unlock(&d->lock);
+	if (ret)
+		return -EIO;
+	if (info[2] != 0xA5u)
+		return sysfs_emit(buf, "invalid\n");
+	return sysfs_emit(buf, "0x%02x\n", info[1]);
+}
+static DEVICE_ATTR_RO(pio);
 
 static ssize_t speed_show(struct device *dev, struct device_attribute *attr,
 			  char *buf)
@@ -706,6 +564,7 @@ static struct attribute *at32_attrs[] = {
 	&dev_attr_devices.attr,
 	&dev_attr_temps.attr,
 	&dev_attr_health.attr,
+	&dev_attr_pio.attr,
 	&dev_attr_speed.attr,
 	&dev_attr_rtc.attr,
 	&dev_attr_rescan.attr,

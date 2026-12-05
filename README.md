@@ -85,8 +85,10 @@ installed into `/boot/overlay-user/` and selected with
 - `temperature` is milli-degrees Celsius from `REG_TEMP`.
 - `eeprom` is the 128-byte DS2431, addressed in 8-byte blocks. Reads use the
   raw mailbox; writes use the firmware `CMD_EEPROM_WRITE` manager path.
-- `state` / `output` are the DS2413 PIO read/write interface through the raw
-  mailbox (verified on the bench).
+- `state` is the DS2413 PIO byte sampled by the bridge once per autonomous
+  cycle and exposed as `/sys/bus/i2c/devices/<bus>-0042/pio`; reads are short
+  register reads with no 1-Wire transaction (about 35 ms through FUSE).
+- `output` writes a 0..3 latch value through the raw mailbox.
 - `bridge/speed`, `bridge/rtc`, `bridge/rescan` and `bridge/reset` are
   writable.
 - `bridge/raw` is the full 256-byte map, read-only.
@@ -98,10 +100,13 @@ installed into `/boot/overlay-user/` and selected with
   `w1_bus_master` is not enabled here: parasite-powered DS18B20 scratchpad
   reads on this bus are marginal without a conversion, which the standard
   `w1_therm` driver performs at probe time.
-- DS2413 PIO works. DS2431 **write** is implemented through the firmware
-  manager (`CMD_EEPROM_WRITE`) but is experimental: on the current bench the
-  DS2431 Write Scratchpad state machine stalls, so writes time out and the
-  bridge watchdog recovers. Reads of all 128 bytes work.
+- DS2413 PIO works.  On the bench the raw status byte maps to latch values
+  0..3 as `0xf0`, `0xd2`, `0x78`, `0x5a`; the low nibble carries the latch
+  bits, so the file reports the hardware byte unchanged.
+- DS2431 **write** is implemented through the firmware manager
+  (`CMD_EEPROM_WRITE`) but is experimental: on the current bench the DS2431
+  Write Scratchpad state machine stalls, so writes time out and the bridge
+  watchdog recovers. Reads of all 128 bytes work.
 - The bridge tracks 16 devices; `REG_DEVICES` may report more.
 - The autonomous manager must keep running for temperatures to stay fresh.
 

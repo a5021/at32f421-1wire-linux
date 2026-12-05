@@ -88,6 +88,8 @@
 #define CMD_CLEAR_STALL             7u
 #define CMD_CLEAR_LOG               8u
 #define CMD_EEPROM_WRITE            9u
+#define CMD_PIO_READ                10u
+#define CMD_PIO_WRITE               11u
 
 /* REG_FLAGS bits. */
 #define FLAG_SEARCH_DONE            0x01u
