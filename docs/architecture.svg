@@ -78,8 +78,8 @@
         fill="#fff3e0" stroke="#ffb74d" stroke-dasharray="5 4"/>
   <text x="667" y="236" class="txt">raw mailbox</text>
 
-  <text x="490" y="266" class="small">snapshot · CRC16 · published each cycle</text>
-  <text x="655" y="266" class="small">DS2431 / DS2413 transfers</text>
+  <text x="490" y="266" class="small">snapshot path: CRC16 map, published every cycle</text>
+  <text x="490" y="281" class="small">raw path: DS2431 32-byte windows, DS2413 PIO</text>
 
   <!-- 1-Wire link -->
   <line x1="382" y1="212" x2="466" y2="212" stroke="#455a64" stroke-width="2"
