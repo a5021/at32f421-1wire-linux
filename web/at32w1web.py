@@ -595,6 +595,14 @@ def main():
 
     httpd = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print("at32w1web listening on %s:%d" % (args.bind, args.port), flush=True)
+    port2 = int(os.environ.get("AT32WEB_PORT2", "8090"))
+    if port2 and port2 != args.port:
+        try:
+            httpd2 = http.server.ThreadingHTTPServer((args.bind, port2), Handler)
+            threading.Thread(target=httpd2.serve_forever, daemon=True).start()
+            print("at32w1web also listening on %s:%d" % (args.bind, port2), flush=True)
+        except OSError as exc:
+            print("secondary port %d unavailable: %s" % (port2, exc), flush=True)
     httpd.serve_forever()
 
 if __name__ == "__main__":
