@@ -165,6 +165,15 @@ small{color:#7a8fa3}
       <button onclick="post('/api/pio',{value:2})">out=2 (0x78)</button>
       <button onclick="post('/api/pio',{value:3})">out=3 (0x5a)</button>
     </div>
+    <h3 style="margin-top:10px">Latch ↔ raw byte mapping (bench)</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:12px">
+      <tr><th style="text-align:left">latch</th><th>raw byte</th><th>pins (typical)</th></tr>
+      <tr><td>0</td><td>0xf0</td><td>0</td></tr>
+      <tr><td>1</td><td>0xd2</td><td>0..3</td></tr>
+      <tr><td>2</td><td>0x78</td><td>0..3</td></tr>
+      <tr><td>3</td><td>0x5a</td><td>0..3</td></tr>
+    </table>
+    <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it.</small>
   </div>
 </section>
 
@@ -293,6 +302,9 @@ function renderStatus(s){
   document.getElementById('pio').textContent=s.pio_text||s.pio_raw;
   document.getElementById('latches').textContent=s.latches;
   document.getElementById('pins').textContent=s.pins;
+  if(document.getElementById('pio2'))document.getElementById('pio2').textContent=s.pio_text||s.pio_raw;
+  if(document.getElementById('latches2'))document.getElementById('latches2').textContent=s.latches;
+  if(document.getElementById('pins2'))document.getElementById('pins2').textContent=s.pins;
   document.getElementById('speedpill').textContent='speed: '+s.speed;
   document.getElementById('healthpill').textContent='health: '+s.health;
   renderHealthBits(s.health_byte);
