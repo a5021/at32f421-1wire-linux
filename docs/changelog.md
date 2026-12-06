@@ -15,6 +15,7 @@
   400.0 kHz on the wire (the same calibration the RP2040 tester used).
 - `1wirefs`: 200 ms map cache; a seven-temperature loop dropped from ~900 ms
   to ~2.6 ms (dense 2-minute check: 0 errors).
+- HIL driver suite now covers RTC read/write and a raw-mailbox reset.
 - See `docs/hil-results-20261206.md`.
 
 ## 2026-12-05

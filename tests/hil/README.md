@@ -65,7 +65,7 @@ read stability.  Run it after stopping `1wirefs` and unbinding the i2c client.
   increment/wrap, read-only writes, invalid speed/command, command while busy,
   torn snapshots, cycle progress, health.
 - `driver`: sysfs, temperatures, DS2431 windows (md5), DS2413 state/output,
-  `pio`, bridge reset recovery.
+  `pio`, bridge reset, RTC read/write and a raw-mailbox reset.
 - `fuse`: EEPROM cold/warm read and cache stability, read-only EEPROM, state
   latency, 8 concurrent readers, bridge files.
 - `lifecycle`: restart `at32f421-w1`, SIGKILL/restart `1wirefs`,

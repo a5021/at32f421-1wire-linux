@@ -1,0 +1,76 @@
+{
+  "when": "2026-12-06T08:35:11",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "driver",
+      "results": [
+        {
+          "id": "V20",
+          "name": "sysfs version/devices",
+          "ok": true,
+          "detail": "version=8 devices=9 ds18b20=7",
+          "ms": 14
+        },
+        {
+          "id": "V21",
+          "name": "7 DS18B20 temperatures",
+          "ok": true,
+          "detail": "7 temps [27125, 27187, 27125, 27187, 26812, 27000, 27125]",
+          "ms": 17
+        },
+        {
+          "id": "V22",
+          "name": "DS2431 windows stable",
+          "ok": true,
+          "detail": "md5 0db035207013638c76c04769f5deb0aa",
+          "ms": 1933
+        },
+        {
+          "id": "V23",
+          "name": "DS2413 state",
+          "ok": true,
+          "detail": "0x5a latches=3",
+          "ms": 170
+        },
+        {
+          "id": "V24",
+          "name": "DS2413 output 0..3",
+          "ok": true,
+          "detail": "seen={0: '0xf0', 1: '0xd2', 2: '0x78', 3: '0x5a'} restored=0x5a",
+          "ms": 8120
+        },
+        {
+          "id": "V25",
+          "name": "sysfs pio",
+          "ok": true,
+          "detail": "0x5a",
+          "ms": 1
+        },
+        {
+          "id": "V26",
+          "name": "bridge reset recovery",
+          "ok": true,
+          "detail": "version=8",
+          "ms": 4021
+        },
+        {
+          "id": "V27",
+          "name": "RTC read/write",
+          "ok": true,
+          "detail": "1796546108 -> 1796546110",
+          "ms": 1311
+        },
+        {
+          "id": "V28",
+          "name": "raw mailbox reset",
+          "ok": true,
+          "detail": "flags=0x0a status=0",
+          "ms": 911
+        }
+      ]
+    }
+  ],
+  "total": 9,
+  "failed": 0
+}

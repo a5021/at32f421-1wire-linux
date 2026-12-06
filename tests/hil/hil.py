@@ -451,6 +451,28 @@ AT32_IOC_DS2413_READ = _ioc(2, 4, 1)    # _IOR('W', 4, __u8)
 AT32_IOC_DS2413_WRITE = _ioc(1, 5, 1)   # _IOW('W', 5, __u8)
 
 
+class RawReq(ctypes.Structure):
+    _fields_ = [("ctrl", ctypes.c_uint8), ("tx_len", ctypes.c_uint8),
+                ("rx_len", ctypes.c_uint8), ("pullup_ms", ctypes.c_uint16),
+                ("tx", ctypes.c_uint8 * 25), ("rx", ctypes.c_uint8 * 32),
+                ("flags", ctypes.c_uint8), ("status", ctypes.c_uint8)]
+
+
+AT32_IOC_RAW_XFER = _ioc(3, 1, ctypes.sizeof(RawReq))
+
+
+def raw_xfer(fd, ctrl=0, tx=b"", rx_len=0, pullup_ms=0):
+    req = RawReq()
+    req.ctrl = ctrl
+    req.tx_len = len(tx)
+    req.rx_len = rx_len
+    req.pullup_ms = pullup_ms
+    for i, b in enumerate(tx):
+        req.tx[i] = b
+    do_ioctl(fd, AT32_IOC_RAW_XFER, ctypes.addressof(req))
+    return req
+
+
 def ds2431_window(fd, offset, length):
     import ctypes as C
     class Win(C.Structure):
@@ -554,6 +576,27 @@ def suite_driver(s):
                 v = int(fh.read().strip())
             return v == D["AT32_MAP_VERSION"], "version=%d" % v
         s.run("V26", "bridge reset recovery", d26)
+
+        def d27():
+            path = os.path.join(FUSE_ROOT, "bridge", "rtc")
+            t0 = int(read_file(path).strip())
+            # A freshly booted bridge may have an unset RTC (0); writing a
+            # valid Unix time initializes it.
+            base = t0 if t0 >= 1000000000 else int(time.time())
+            with open(path, "w") as fh:
+                fh.write(str(base + 1))
+            time.sleep(1.3)
+            t1 = int(read_file(path).strip())
+            return base + 1 <= t1 <= base + 6, "%d -> %d" % (base, t1)
+        s.run("V27", "RTC read/write", d27)
+
+        def d28():
+            req = raw_xfer(fd, ctrl=0, tx=b"", rx_len=0)
+            ok = ((req.flags & D["MB_FLAG_DONE"]) and
+                  (req.flags & D["MB_FLAG_PRESENCE"]) and
+                  req.status == D["OW_OK"])
+            return ok, "flags=0x%02x status=%d" % (req.flags, req.status)
+        s.run("V28", "raw mailbox reset", d28)
     finally:
         os.close(fd)
 
