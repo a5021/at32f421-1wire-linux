@@ -148,6 +148,10 @@ hexdump -C /run/1wire/bridge/raw
 - `latches` and `pins` are the decoded 0..3 latch and pin values.
 - `output` writes a 0..3 latch value.
 - `bridge/version`, `devices`, `health` and `paused` are status files.
+- `health` is `health=0xNN err_bus=N`: bit 0 is a latched I2C bus error and
+  bit 4 means the bridge recovered from it.  Under a dense 400 kHz load the
+  RK3x controller can latch a few bus errors; the driver retries them and
+  they do not show up as data errors.
 - `bridge/raw` is the full 256-byte register map, read-only.
 - `bridge/speed`, `bridge/rtc`, `bridge/rescan` and `bridge/reset` are
   writable.

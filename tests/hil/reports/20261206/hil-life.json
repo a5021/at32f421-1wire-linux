@@ -1,0 +1,48 @@
+{
+  "when": "2026-12-06T09:37:08",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "lifecycle",
+      "results": [
+        {
+          "id": "L01",
+          "name": "restart at32f421-w1",
+          "ok": true,
+          "detail": "service restart",
+          "ms": 1187
+        },
+        {
+          "id": "L02",
+          "name": "SIGKILL 1wirefs -> restart",
+          "ok": true,
+          "detail": "systemd restarted 1wirefs",
+          "ms": 2533
+        },
+        {
+          "id": "L03",
+          "name": "module reload",
+          "ok": true,
+          "detail": "rmmod/modprobe",
+          "ms": 1882
+        },
+        {
+          "id": "L04",
+          "name": "FUSE restart",
+          "ok": true,
+          "detail": "FUSE restart",
+          "ms": 286
+        },
+        {
+          "id": "L05",
+          "name": "RTC sync at probe",
+          "ok": true,
+          "detail": "rtc=1796549828 now=1796549828",
+          "ms": 815
+        }
+      ]
+    }
+  ],
+  "total": 5,
+  "failed": 0
+}

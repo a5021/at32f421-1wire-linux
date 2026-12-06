@@ -216,5 +216,6 @@ time (`bridge RTC synced to ...` in dmesg).
 ## Decoded DS2413 PIO
 
 `latches` and `pins` files decode the raw DS2413 byte into 0..3 values.
-The full 400 kHz HIL suite with them passes **40/40** (`F35` verifies the
-four latch values and restores the original).
+The full 400 kHz HIL suite with them passes **41/41** (`F35` verifies the
+four latch values and restores the original; `L05` verifies the RTC sync
+after an i2c client rebind).

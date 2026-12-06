@@ -813,6 +813,24 @@ def suite_lifecycle(s):
         return False, "FUSE did not mount"
     s.run("L04", "FUSE restart", l04)
 
+    def l05():
+        old = 946684800  # 2000-01-01
+        drv = "/sys/bus/i2c/drivers/at32f421_w1"
+        with open(SYSFS + "/rtc", "w") as fh:
+            fh.write(str(old))
+        time.sleep(0.3)
+        sh("echo %s > %s/unbind" % (os.path.basename(SYSFS), drv),
+           timeout=15)
+        time.sleep(0.5)
+        sh("echo %s > %s/bind" % (os.path.basename(SYSFS), drv),
+           timeout=15)
+        if not wait_file(SYSFS + "/rtc", 10):
+            return False, "client did not rebind"
+        rtc = int(read_file(SYSFS + "/rtc").strip())
+        now = int(time.time())
+        return abs(rtc - now) < 120, "rtc=%d now=%d" % (rtc, now)
+    s.run("L05", "RTC sync at probe", l05)
+
 
 # ---------------------------------------------------------------- fault
 
