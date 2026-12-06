@@ -374,6 +374,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         data = re.sub(r'id="pio2">[^<]*</div>', 'id="pio2">%s</div>' % (pio_text or pio_raw), data)
                         data = re.sub(r'id="latches2">[^<]*</div>', 'id="latches2">%s</div>' % (latches if latches is not None else "-"), data)
                         data = re.sub(r'id="pins2">[^<]*</div>', 'id="pins2">%s</div>' % (pins if pins is not None else "-"), data)
+                        if latches is not None:
+                            if latches & 1:
+                                data = data.replace('id="pioa" onchange', 'id="pioa" checked onchange')
+                            if latches & 2:
+                                data = data.replace('id="piob" onchange', 'id="piob" checked onchange')
+                            data = re.sub(r'id="pioa-state">[^<]*</span>',
+                                          'id="pioa-state">%s</span>' % ('ON' if latches & 1 else 'OFF'), data)
+                            data = re.sub(r'id="piob-state">[^<]*</span>',
+                                          'id="piob-state">%s</span>' % ('ON' if latches & 2 else 'OFF'), data)
                     except Exception:
                         pass
                     data = data.encode("utf-8")

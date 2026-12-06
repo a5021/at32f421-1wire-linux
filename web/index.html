@@ -25,6 +25,17 @@ section{display:none} section.active{display:block}
 .temp{background:#0e141b;border:1px solid #1f2a36;border-radius:6px;padding:6px;text-align:center}
 .temp .id{font-size:10px;color:#7a8fa3} .temp .val{font-size:16px;font-weight:bold}
 .good{color:#4ade80} .bad{color:#f87171}
+.pio-switches{display:flex;gap:26px;flex-wrap:wrap;margin:14px 0 10px}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.slider{width:58px;height:32px;background:#2a3a4a;border:1px solid #3a4a5a;border-radius:16px;position:relative;transition:background .2s,border-color .2s;flex:none}
+.slider:before{content:"";position:absolute;left:3px;top:2px;width:26px;height:26px;border-radius:50%;background:#9fb3c8;transition:transform .2s,background .2s}
+.switch input:checked + .slider{background:#1f6f3f;border-color:#2a9a5a}
+.switch input:checked + .slider:before{transform:translateX(26px);background:#4ade80}
+.switch input:focus-visible + .slider{outline:2px solid #7dd3fc;outline-offset:2px}
+.sw-label{font-weight:bold;min-width:48px;font-size:14px}
+.sw-state{font-size:12px;color:#7a8fa3;min-width:34px;font-weight:bold}
+.switch input:checked ~ .sw-state{color:#4ade80}
 .hex{font-family:ui-monospace,monospace;font-size:12px;line-height:1.5;overflow-x:auto}
 .hexrow{display:flex;gap:8px;align-items:flex-start}
 .hexoff{color:#5a6f85;width:34px;flex:none}
@@ -195,26 +206,36 @@ if(location.pathname==='/' && !location.search){location.replace('/?v=0.10.11');
 
 <section id="pio">
   <div class="card">
-    <h3>DS2413 PIO</h3>
+    <h3>DS2413 PIO — latch outputs</h3>
+    <div class="pio-switches">
+      <label class="switch">
+        <span class="sw-label">PIOA</span>
+        <input type="checkbox" id="pioa" onchange="toggleLatch(0,this.checked)">
+        <span class="slider"></span>
+        <span class="sw-state" id="pioa-state">OFF</span>
+      </label>
+      <label class="switch">
+        <span class="sw-label">PIOB</span>
+        <input type="checkbox" id="piob" onchange="toggleLatch(1,this.checked)">
+        <span class="slider"></span>
+        <span class="sw-state" id="piob-state">OFF</span>
+      </label>
+    </div>
     <div class="kv">
-      <div class="k">raw</div><div class="v" id="pio2">loading...</div>
+      <div class="k">raw (sampled)</div><div class="v" id="pio2">loading...</div>
       <div class="k">latches</div><div class="v" id="latches2">-</div>
       <div class="k">pins</div><div class="v" id="pins2">-</div>
     </div>
-    <div class="row">
-      <button onclick="post('/api/pio',{value:0})">out=0 (0xf0)</button>
-      <button onclick="post('/api/pio',{value:1})">out=1 (0xd2)</button>
-      <button onclick="post('/api/pio',{value:2})">out=2 (0x78)</button>
-      <button onclick="post('/api/pio',{value:3})">out=3 (0x5a)</button>
+    <div class="row" style="margin-top:10px">
       <button onclick="loadPio()">Refresh</button>
     </div>
     <h3 style="margin-top:10px">Latch ↔ raw byte mapping (bench)</h3>
     <table style="width:100%;border-collapse:collapse;font-size:12px">
-      <tr><th style="text-align:left">latch</th><th>raw byte</th><th>pins (typical)</th></tr>
-      <tr><td>0</td><td>0xf0</td><td>0</td></tr>
-      <tr><td>1</td><td>0xd2</td><td>0..3</td></tr>
-      <tr><td>2</td><td>0x78</td><td>0..3</td></tr>
-      <tr><td>3</td><td>0x5a</td><td>0..3</td></tr>
+      <tr><th style="text-align:left">latches</th><th>raw byte</th><th>PIOB PIOA</th></tr>
+      <tr><td>0</td><td>0xf0</td><td>0 0</td></tr>
+      <tr><td>1</td><td>0xd2</td><td>0 1</td></tr>
+      <tr><td>2</td><td>0x78</td><td>1 0</td></tr>
+      <tr><td>3</td><td>0x5a</td><td>1 1</td></tr>
     </table>
     <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it. After a write, wait ~2 s for the next sample.</small>
   </div>
@@ -352,6 +373,7 @@ function renderStatus(s){
   if(document.getElementById('pio2'))setText('pio2',s.pio_text||s.pio_raw);
   if(document.getElementById('latches2'))setText('latches2',s.latches);
   if(document.getElementById('pins2'))setText('pins2',s.pins);
+  syncPioSwitches(s.latches);
   setText('speedpill','speed: '+s.speed);
   setText('healthpill','health: '+s.health);
   renderHealthBits(s.health_byte);
@@ -393,7 +415,28 @@ function renderMap(m){
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
-async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
+let curLatch=0, pioPendingUntil=0;
+function renderPioSwitches(l){
+  l=(l==null?0:l)&3;
+  const a=document.getElementById('pioa'), b=document.getElementById('piob');
+  if(a)a.checked=!!(l&1);
+  if(b)b.checked=!!(l&2);
+  setText('pioa-state',(l&1)?'ON':'OFF');
+  setText('piob-state',(l&2)?'ON':'OFF');
+}
+function syncPioSwitches(latches){
+  if(Date.now()<pioPendingUntil)return; // keep the optimistic state for a moment
+  curLatch=(latches==null?0:latches)&3;
+  renderPioSwitches(curLatch);
+}
+function toggleLatch(bit,on){
+  let l=curLatch&3;
+  if(on)l|=(1<<bit); else l&=~(1<<bit);
+  curLatch=l; pioPendingUntil=Date.now()+4000;
+  renderPioSwitches(l);
+  post('/api/pio',{value:l});
+}
+async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);syncPioSwitches(p.latches);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
 async function loadEeprom(){const m=await get('/api/eeprom');setText('eeprommd5',m.md5);const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
