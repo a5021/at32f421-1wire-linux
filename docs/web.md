@@ -19,29 +19,19 @@ AT32WEB_PORT=8080
 AT32WEB_BIND=0.0.0.0
 AT32WEB_BUS=3
 AT32WEB_ADDR=0x42
-AT32WEB_TOKEN=
 ```
 
 `AT32WEB_PORT2` (default `8090`) adds a second listener on the same page.
 
-## Authentication
+## Security
 
-With `AT32WEB_TOKEN` empty the console is open to everyone who can reach the
-port.  On a shared network set a token:
+There is deliberately **no authentication**: this is a bench console.  Bind
+it to a trusted network (or `127.0.0.1` and use an SSH tunnel).  The daemon
+runs as root because it needs `/dev/at32f421_raw` and sysfs.
 
-```sh
-AT32WEB_TOKEN=choose-a-long-random-string
-```
-
-Then open the page once as `http://<host>:8080/?token=<token>`.  The daemon
-sets an `HttpOnly`, `SameSite=Strict` cookie and the page, its `fetch` calls
-and the SSE stream keep working.  `Authorization: Bearer <token>` and
-`?token=` are also accepted.
-
-State-changing POSTs are additionally refused when the `Origin` header does
-not match the request `Host`, and the daemon does not send CORS headers, so
-another website cannot drive the bridge.  The daemon runs as root (needed
-for `/dev/at32f421_raw` and sysfs); treat the token like a root password.
+State-changing POSTs are refused when the `Origin` header does not match the
+request `Host`, and the daemon sends no CORS headers, so another website
+cannot drive the bridge through the browser.
 
 ## API
 

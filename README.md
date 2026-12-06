@@ -181,11 +181,12 @@ diagnostics and event-log registers, raw 1-Wire transactions, fault
 injection and service controls.  Live updates arrive over Server-Sent
 Events; no build step or external assets are required.
 
-Configuration: `/etc/at32f421-web.conf` (port, bind address, bus, addr,
-optional token).  The service is `at32f421-web.service`.  A second alias
-listener on port 8090 is enabled by default (`AT32WEB_PORT2`).  Set
-`AT32WEB_TOKEN` to require authentication; open `/?token=...` once so the
-daemon stores the cookie.  See `docs/web.md` for the API and security notes.
+Configuration: `/etc/at32f421-web.conf` (port, bind address, bus, addr).
+The service is `at32f421-web.service`.  A second alias listener on port
+8090 is enabled by default (`AT32WEB_PORT2`).  There is no authentication:
+the console is a bench tool, so bind it to a trusted network.  State-changing
+POSTs are still refused when the `Origin` header does not match the request
+`Host`, and no CORS headers are sent.  See `docs/web.md` for the API.
 
 ## Hardware-in-the-loop tests
 
@@ -221,7 +222,7 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 
 Hardware, firmware and bench tools live in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
-This driver targets firmware `v0.8.3` (register map `0x08`).
+This driver targets firmware `v0.8.4` (register map `0x08`).
 
 ## License
 

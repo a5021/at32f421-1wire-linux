@@ -3,16 +3,16 @@
 ## 2026-12-06
 
 ### Security and robustness pass
-- Web: optional token auth now works for the page, `fetch` and SSE via
-  `?token=` + `HttpOnly SameSite=Strict` cookie; `Origin` must match `Host`
-  for POSTs; wildcard CORS removed.  This closes the LAN CSRF path.
+- Web: no authentication by design (bench tool); `Origin` must match `Host`
+  for POSTs and wildcard CORS is gone, which closes the LAN CSRF path.
 - Web: malformed JSON/values return HTTP 400 instead of dropping the
   connection; `/api/system` is cached for 10 s (was 3 `systemctl` forks per
   second per client); the status snapshot is shared for 0.5 s; at most four
   SSE clients with a write timeout; `/api/eeprom` reads through the FUSE
   cache and writes through the FUSE file (invalidates its cache), cutting
   raw I2C traffic; `paused` now comes from FUSE/the map.
-- Web: dead code removed, `map_crc_ok` renamed to `map_present`.
+- Web: temperatures are read directly from the map using `REG_DS18B20`
+  (0x04), fixing the wrong `REG_DEVICES` (0x03) count; dead code removed.
 - Systemd: the web unit `Wants=` the bridge instead of `Requires=`, so a
   module reload or FUSE restart no longer leaves the console stopped.
 - Kernel: `MODULE_VERSION`; the I2C settle delay is a `settle_us` module
@@ -20,10 +20,15 @@
 - Firmware `v0.8.3`: unknown `REG_CMD` values now report `0x81`; the RTC
   backup write verifies `DT1`/`DT4`; `REG_DEVICES` is clamped to the 16-ROM
   table.
-- Docs: `docs/web.md` (API/auth/security), sysfs attribute table, DS2413
+- Docs: `docs/web.md` (API/security), sysfs attribute table, DS2413
   latch encoding; `check-protocol.py` default firmware path fixed.
-- Tests: hardware-free `tests/web/test_api.py` (ABI, decoding, auth,
-  validation, Origin) and a CI job for it.
+- Tests: hardware-free `tests/web/test_api.py` (ABI, decoding, validation,
+  Origin) and a CI job for it.
+- `scripts/check-crc-skip.py` compares the driver, firmware and HIL
+  CRC-skip sets for all 256 bytes; CI runs it after the protocol check.
+- Firmware `v0.8.4`: internal aux-event drop counter (host-tested).
+- `docs/filesystem.md` documents the EEPROM cache lock; dead `mapData`
+  removed from the page.
 
 ### Web console (v0.10.0)
 - `web/at32w1web.py`: zero-dependency Python daemon (stdlib only) serving a

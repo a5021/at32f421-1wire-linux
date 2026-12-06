@@ -395,9 +395,7 @@ function renderStatus(s){
   pushChart(s.temps);
 }
 
-let mapData=null;
 function renderMap(m){
-  mapData=m.data;
   const rows=[];
   for(let off=0;off<256;off+=16){
     let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';

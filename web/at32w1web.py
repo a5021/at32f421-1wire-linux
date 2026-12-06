@@ -10,7 +10,6 @@ import re
 import socket
 import threading
 import time
-import urllib.parse
 
 SYSFS_I2C = "/sys/bus/i2c/devices"
 FUSE = "/run/1wire"
@@ -119,25 +118,34 @@ def read_mailbox():
     return b
 
 def read_temps():
+    # The bridge map is the only source: the driver intentionally does not
+    # register w1 slaves.  REG_DS18B20 (0x04) is the sensor count; REG_TEMP
+    # (0x10) holds up to 16 int16 readings, and the ROM table (0x80) gives
+    # the matching 28-... ids.
     out = []
-    for root, dirs, files in os.walk("/sys/bus/w1/devices"):
-        if "temperature" in files:
-            v = read_text(os.path.join(root, "temperature"))
-            out.append({"id": os.path.basename(root), "mc": int(v) if v and v.lstrip("-").isdigit() else None})
-    if not out:
-        # fallback to map
-        m = read_map()
-        if m is not None:
-            cnt = m[3]
-            if cnt > 16:
-                cnt = 16
-            for i in range(cnt):
-                raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
-                if raw == 0x8000:
-                    mc = None
-                else:
-                    mc = (raw * 1000) // 16
-                out.append({"id": "map%u" % (i + 1), "mc": mc})
+    m = read_map()
+    if m is None:
+        return out
+    cnt = m[4]
+    if cnt > 16:
+        cnt = 16
+    roms = []
+    for slot in range(16):
+        off = 0x80 + 8 * slot
+        if off + 8 > len(m):
+            break
+        rom = m[off:off + 8]
+        if rom[0] != 0x28:
+            continue
+        roms.append("%02x-%s" % (rom[0], "".join("%02x" % b for b in rom[1:])))
+    for i in range(cnt):
+        raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
+        if raw == 0x8000:
+            mc = None
+        else:
+            mc = (raw * 1000) // 16
+        dev = roms[i] if i < len(roms) else "temp%u" % (i + 1)
+        out.append({"id": dev, "mc": mc})
     return out
 
 def read_pio():
@@ -235,18 +243,6 @@ def ioctl_raw(ctrl, tx, rx_len, pullup_ms):
     finally:
         os.close(fd)
 
-def ioctl_ds2431_read_block(block):
-    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
-    try:
-        req = Ds2431Req()
-        req.block = block
-        r = _ioctl(fd, IOC_DS2431_READ, ctypes.addressof(req))
-        if r < 0:
-            raise OSError(-r, "ds2431 read ioctl failed")
-        return list(req.data)
-    finally:
-        os.close(fd)
-
 def ioctl_ds2431_write_block(block, data):
     fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
     try:
@@ -258,17 +254,6 @@ def ioctl_ds2431_write_block(block, data):
         if r < 0:
             raise OSError(-r, "ds2431 write ioctl failed")
         return True
-    finally:
-        os.close(fd)
-
-def ioctl_ds2413_read():
-    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
-    try:
-        buf = (ctypes.c_uint8 * 1)()
-        r = _ioctl(fd, IOC_DS2413_READ, ctypes.addressof(buf))
-        if r < 0:
-            raise OSError(-r, "ds2413 read ioctl failed")
-        return buf[0]
     finally:
         os.close(fd)
 
@@ -427,19 +412,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self._maybe_token_cookie()
         self.end_headers()
         self.wfile.write(data)
-
-    def _maybe_token_cookie(self):
-        token = os.environ.get("AT32WEB_TOKEN", "")
-        if not token:
-            return
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if q.get("token", [""])[0] == token:
-            self.send_header("Set-Cookie",
-                             "at32web_token=%s; Path=/; HttpOnly; "
-                             "SameSite=Strict; Max-Age=31536000" % token)
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj))
@@ -450,21 +424,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _auth(self):
-        token = os.environ.get("AT32WEB_TOKEN", "")
-        if not token:
-            return True
-        if self.headers.get("Authorization", "") == "Bearer " + token:
-            return True
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if q.get("token", [""])[0] == token:
-            return True
-        for part in self.headers.get("Cookie", "").split(";"):
-            k, _, v = part.strip().partition("=")
-            if k == "at32web_token" and v == token:
-                return True
-        return False
-
     def _origin_ok(self):
         origin = self.headers.get("Origin")
         if not origin:
@@ -473,8 +432,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return origin in ("http://" + host, "https://" + host)
 
     def do_GET(self):
-        if not self._auth():
-            self._send(401, '{"error":"unauthorized"}'); return
         path = self.path.split("?")[0]
         if path == "/" or path == "/index.html":
             here = os.path.dirname(os.path.abspath(__file__))
@@ -521,7 +478,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header("Pragma", "no-cache")
                     self.send_header("Expires", "0")
                     self.send_header("Content-Length", str(len(data)))
-                    self._maybe_token_cookie()
                     self.end_headers()
                     self.wfile.write(data)
                     return
@@ -593,7 +549,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "keep-alive")
-                self._maybe_token_cookie()
                 self.end_headers()
                 self.connection.settimeout(5.0)
                 while True:
@@ -609,8 +564,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):
-        if not self._auth():
-            self._send(401, '{"error":"unauthorized"}'); return
         if not self._origin_ok():
             self._send(403, '{"error":"cross-origin write refused"}'); return
         path = self.path.split("?")[0]

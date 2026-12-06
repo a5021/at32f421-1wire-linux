@@ -91,3 +91,14 @@ The map is cached for 100 ms (`map_cache_ms` module parameter); use
 `map_cache_ms=0` to read it on every access.  Register access is serialised
 with the raw-mailbox path, so sysfs and `/dev/at32f421_raw` can be used
 concurrently.
+
+### EEPROM cache locking
+
+`1wirefs` keeps the 128-byte DS2431 image in memory.  A single mutex guards
+it: the first read after boot fetches four windows (about 2 s) and a block
+write can block for several seconds while the firmware runs Write
+Scratchpad/Copy.  Concurrent EEPROM readers wait for that operation; the
+map, temperature and DS2413 paths use different locks and are not blocked.
+The cache assumes a single writer: a write through the raw ioctl does not
+invalidate it, so write through the FUSE file (the web console does) or
+restart `1wirefs` afterwards.

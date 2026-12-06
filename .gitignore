@@ -11,3 +11,5 @@ kernel/at32f421_w1.mod
 fuse/1wirefs
 *.dtbo
 build/
+__pycache__/
+*.pyc

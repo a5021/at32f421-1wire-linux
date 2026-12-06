@@ -675,7 +675,8 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
 	at32_map_invalidate(d);
 	mutex_unlock(&d->lock);
-	msleep(1000);
+	if (!ret)
+		msleep(1000);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(reset);
@@ -937,5 +938,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.21");
+MODULE_VERSION("0.10.22");
 MODULE_LICENSE("GPL");

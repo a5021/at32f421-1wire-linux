@@ -270,3 +270,23 @@ poller had none.  The extra I2C/ioctl traffic from the web poller is the
 likely trigger; all three were absorbed by the driver retries.  EEPROM
 contents and the DS2413 latch were unchanged; `health` was cleared and the
 target left at 400 kHz with `health=0x00`.
+
+## 30-minute full-stack soak after the security/robustness pass
+
+`dense.py` 30 minutes, 12 threads, plus the web poller (`/api/status` 1 s,
+`/api/map` and `/api/pio` 5 s, `/api/eeprom` 15 s).  Firmware v0.8.4,
+kernel 0.10.22.
+
+- **968,386 operations, 0 errors**, final 100 map reads 0, dmesg clean,
+  0 failed units;
+- map p50 14.7 ms / p99 37.7 ms;
+- temps p50 112 ms / p99 209 ms (client CPU bound; idle ~0.4 ms/file);
+- DS2413 state p50 30.9 ms / p99 61.6 ms;
+- cached EEPROM p50 15.1 ms / p99 48.1 ms;
+- FUSE RSS 2024 -> 2192 KB (+8.3 %);
+- web poller: 2618 requests, 0 fails.
+
+`health` latched **6 controller BUSERR** events (`err_bus=6`) with no data
+errors and no dmesg errors; the driver retries absorbed all of them.  The
+BIOS-level rate is low (~0.2/min) and varies run to run (3 in the previous
+30-minute run).  Health was cleared afterwards.

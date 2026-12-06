@@ -4,7 +4,6 @@ import ctypes
 import http.server
 import importlib.util
 import json
-import os
 import pathlib
 import threading
 import unittest
@@ -64,7 +63,6 @@ class HttpTests(unittest.TestCase):
             return exc.code, exc.read(), dict(exc.headers)
 
     def test_page_and_system(self):
-        os.environ.pop("AT32WEB_TOKEN", None)
         code, body, _ = self.req("/")
         self.assertEqual(code, 200)
         self.assertIn(b"AT32F421", body)
@@ -73,33 +71,16 @@ class HttpTests(unittest.TestCase):
         self.assertIn("services", json.loads(body))
 
     def test_malformed_post(self):
-        os.environ.pop("AT32WEB_TOKEN", None)
         code, body, _ = self.req("/api/speed", {"value": "abc"},
                                  {"Content-Type": "application/json"})
         self.assertEqual(code, 400)
         self.assertIn("error", json.loads(body))
 
     def test_cross_origin_post(self):
-        os.environ.pop("AT32WEB_TOKEN", None)
         code, body, _ = self.req("/api/speed", {"value": 400},
                                  {"Content-Type": "application/json",
                                   "Origin": "http://evil.example"})
         self.assertEqual(code, 403)
-
-    def test_token_flow(self):
-        os.environ["AT32WEB_TOKEN"] = "secret"
-        try:
-            code, _, _ = self.req("/")
-            self.assertEqual(code, 401)
-            code, _, headers = self.req("/?token=secret")
-            self.assertEqual(code, 200)
-            self.assertIn("at32web_token=secret", headers.get("Set-Cookie", ""))
-            code, body, _ = self.req("/api/status?token=secret")
-            self.assertEqual(code, 200)
-            self.assertIn("health", json.loads(body))
-        finally:
-            os.environ.pop("AT32WEB_TOKEN", None)
-
 
 if __name__ == "__main__":
     unittest.main()
