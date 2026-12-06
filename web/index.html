@@ -155,7 +155,7 @@ small{color:#7a8fa3}
   <div class="card">
     <h3>DS2413 PIO</h3>
     <div class="kv">
-      <div class="k">raw</div><div class="v" id="pio2">-</div>
+      <div class="k">raw</div><div class="v" id="pio2">loading...</div>
       <div class="k">latches</div><div class="v" id="latches2">-</div>
       <div class="k">pins</div><div class="v" id="pins2">-</div>
     </div>
@@ -164,6 +164,7 @@ small{color:#7a8fa3}
       <button onclick="post('/api/pio',{value:1})">out=1 (0xd2)</button>
       <button onclick="post('/api/pio',{value:2})">out=2 (0x78)</button>
       <button onclick="post('/api/pio',{value:3})">out=3 (0x5a)</button>
+      <button onclick="loadPio()">Refresh</button>
     </div>
     <h3 style="margin-top:10px">Latch ↔ raw byte mapping (bench)</h3>
     <table style="width:100%;border-collapse:collapse;font-size:12px">
@@ -173,7 +174,7 @@ small{color:#7a8fa3}
       <tr><td>2</td><td>0x78</td><td>0..3</td></tr>
       <tr><td>3</td><td>0x5a</td><td>0..3</td></tr>
     </table>
-    <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it.</small>
+    <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it. After a write, wait ~2 s for the next sample.</small>
   </div>
 </section>
 
@@ -248,6 +249,7 @@ tabs.forEach(t=>t.addEventListener('click',()=>{
   document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
   document.getElementById(t.dataset.tab).classList.add('active');
   refresh();
+  if(t.dataset.tab==='pio')loadPio();
 }));
 async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
 async function get(url){const r=await fetch(url);return r.json();}
@@ -347,7 +349,7 @@ function renderMap(m){
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
-async function loadPio(){const p=await get('/api/pio');document.getElementById('pio2').textContent=p.text||p.raw;document.getElementById('latches2').textContent=p.latches;document.getElementById('pins2').textContent=p.pins;}
+async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))document.getElementById('latches2').textContent=p.latches;if(document.getElementById('pins2'))document.getElementById('pins2').textContent=p.pins;}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
 async function loadEeprom(){const m=await get('/api/eeprom');document.getElementById('eeprommd5').textContent=m.md5;const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diag').innerHTML=h;}
@@ -360,6 +362,7 @@ const es=new EventSource('/api/stream');
 es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){}};
 es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};
 setInterval(()=>{document.getElementById('conn').textContent='live';},5000);
+setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
 window.addEventListener('load',()=>{refresh();});
 </script>
 </body>
