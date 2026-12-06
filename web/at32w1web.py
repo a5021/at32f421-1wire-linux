@@ -390,6 +390,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                           'id="piob-state">%s</span>' % ('ON' if cmd & 2 else 'OFF'), data)
                             data = re.sub(r'id="pio-cmd">[^<]*</div>',
                                           'id="pio-cmd">PIOA=%s PIOB=%s</div>' % ('ON' if cmd & 1 else 'OFF', 'ON' if cmd & 2 else 'OFF'), data)
+                            data = data.replace('<tr data-latch="%d"' % cmd,
+                                                '<tr class="current" data-latch="%d"' % cmd)
                     except Exception:
                         pass
                     data = data.encode("utf-8")

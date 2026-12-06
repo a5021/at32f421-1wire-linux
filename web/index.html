@@ -63,6 +63,10 @@ table{font-size:12px}
 .maptable .on{color:#4ade80;font-weight:bold}
 .maptable .off{color:#5a6f85}
 .maptable td.raw{color:#7dd3fc;font-weight:bold}
+.maptable tbody tr{cursor:pointer;transition:background .15s}
+.maptable tbody tr.current{background:#122a1e;box-shadow:inset 3px 0 0 0 #4ade80}
+.maptable tbody tr.current td{color:#e6f0fa}
+.maptable tbody tr.current td:first-child{color:#4ade80;font-weight:bold}
 pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* tablet */
@@ -238,10 +242,10 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
         <tr><th>latch</th><th>PIOA</th><th>PIOB</th><th>raw byte</th></tr>
       </thead>
       <tbody>
-        <tr><td>0</td><td><span class="off">0</span></td><td><span class="off">0</span></td><td class="raw">0xf0</td></tr>
-        <tr><td>1</td><td><span class="on">1</span></td><td><span class="off">0</span></td><td class="raw">0xd2</td></tr>
-        <tr><td>2</td><td><span class="off">0</span></td><td><span class="on">1</span></td><td class="raw">0x78</td></tr>
-        <tr><td>3</td><td><span class="on">1</span></td><td><span class="on">1</span></td><td class="raw">0x5a</td></tr>
+        <tr data-latch="0" onclick="selectLatch(0)"><td>0</td><td><span class="off">0</span></td><td><span class="off">0</span></td><td class="raw">0xf0</td></tr>
+        <tr data-latch="1" onclick="selectLatch(1)"><td>1</td><td><span class="on">1</span></td><td><span class="off">0</span></td><td class="raw">0xd2</td></tr>
+        <tr data-latch="2" onclick="selectLatch(2)"><td>2</td><td><span class="off">0</span></td><td><span class="on">1</span></td><td class="raw">0x78</td></tr>
+        <tr data-latch="3" onclick="selectLatch(3)"><td>3</td><td><span class="on">1</span></td><td><span class="on">1</span></td><td class="raw">0x5a</td></tr>
       </tbody>
     </table>
     <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it. After a write, wait ~2 s for the next sample.</small>
@@ -425,6 +429,11 @@ function renderMap(m){
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
 let curLatch=null;
+function highlightLatch(l){
+  document.querySelectorAll('.maptable tbody tr[data-latch]').forEach(tr=>{
+    tr.classList.toggle('current', (parseInt(tr.dataset.latch,10)&3)===(l&3));
+  });
+}
 function renderPioSwitches(l){
   l=(l==null?0:l)&3; curLatch=l;
   const a=document.getElementById('pioa'), b=document.getElementById('piob');
@@ -433,6 +442,7 @@ function renderPioSwitches(l){
   setText('pioa-state',(l&1)?'ON':'OFF');
   setText('piob-state',(l&2)?'ON':'OFF');
   setText('pio-cmd','PIOA='+((l&1)?'ON':'OFF')+'  PIOB='+((l&2)?'ON':'OFF'));
+  highlightLatch(l);
 }
 function initPioSwitches(){
   if(curLatch!==null)return;
@@ -440,13 +450,20 @@ function initPioSwitches(){
   if(!a||!b)return;
   renderPioSwitches((a.checked?1:0)|(b.checked?2:0));
 }
-function toggleLatch(bit,on){
+function applyLatch(l){
   if(curLatch===null)initPioSwitches();
   const prev=curLatch&3;
-  let l=prev;
-  if(on)l|=(1<<bit); else l&=~(1<<bit);
+  l&=3;
+  if(l===prev){renderPioSwitches(l);return;}
   renderPioSwitches(l);
   post('/api/pio',{value:l}).then(r=>{if(!r||r.error)renderPioSwitches(prev);});
+}
+function selectLatch(v){if(v>=0&&v<=3)applyLatch(v);}
+function toggleLatch(bit,on){
+  if(curLatch===null)initPioSwitches();
+  let l=curLatch&3;
+  if(on)l|=(1<<bit); else l&=~(1<<bit);
+  applyLatch(l);
 }
 async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
 async function loadEeprom(){const m=await get('/api/eeprom');setText('eeprommd5',m.md5);const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
