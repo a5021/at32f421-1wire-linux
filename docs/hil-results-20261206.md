@@ -172,3 +172,20 @@ Bench results for three write/restore cycles on block 14:
 FUSE `eeprom` is writable again.  HIL covers both the raw
 `AT32_IOC_DS2431_WRITE` ioctl (`V29`) and the FUSE file write (`F31`), each
 writing a block and restoring the original contents.
+
+## Final regression (2026-12-06)
+
+Production 400 kHz overlay (`clock-frequency = <440000>`, measured 400.0 kHz):
+
+- full HIL suite: **39/39** checks (includes RTC, raw mailbox, DS2431
+  write/restore through both the ioctl and FUSE);
+- 1000/1000 map reads, `health=0x00 err_bus=0`;
+- 7 temperatures, DS2413 state `0x5a`, 0 failed units.
+
+Production 100 kHz overlay:
+
+- driver + FUSE subset: **15/15** checks, including DS2431 write/restore and
+  RTC/raw tests.
+
+The target is left on the 400 kHz production overlay, bridge speed 400,
+services active.
