@@ -352,7 +352,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._auth():
             self._send(401, '{"error":"unauthorized"}'); return
         path = self.path.split("?")[0]
-        if path == "/" or path == "/index.html":
+        if path == "/" or path == "/index.html" or path.startswith("/page/"):
+            import time as _t
+            print("%s GET %s ua=%s" % (_t.strftime("%H:%M:%S"), self.path, self.headers.get("User-Agent", "")[:60]), flush=True)
             here = os.path.dirname(os.path.abspath(__file__))
             candidates = [
                 os.path.join(here, "index.html"),
