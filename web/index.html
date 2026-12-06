@@ -247,6 +247,7 @@ tabs.forEach(t=>t.addEventListener('click',()=>{
   t.classList.add('active');
   document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
   document.getElementById(t.dataset.tab).classList.add('active');
+  refresh();
 }));
 async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
 async function get(url){const r=await fetch(url);return r.json();}
@@ -346,6 +347,7 @@ function renderMap(m){
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
+async function loadPio(){const p=await get('/api/pio');document.getElementById('pio2').textContent=p.text||p.raw;document.getElementById('latches2').textContent=p.latches;document.getElementById('pins2').textContent=p.pins;}
 async function loadEeprom(){const m=await get('/api/eeprom');document.getElementById('eeprommd5').textContent=m.md5;const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diag').innerHTML=h;}
@@ -353,7 +355,7 @@ async function loadEvents(){const e=await get('/api/events');document.getElement
 async function loadDmesg(){const d=await get('/api/dmesg');document.getElementById('dmesg').textContent=d.text;}
 async function loadSystem(){const s=await get('/api/system');document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});document.getElementById('rawresult').textContent=JSON.stringify(r,null,2);}
-function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadDiag();loadEvents();loadDmesg();loadSystem();}
+function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');
 es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){}};
 es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};
