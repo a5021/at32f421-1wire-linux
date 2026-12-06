@@ -1,0 +1,47 @@
+{
+  "minutes": 30.0,
+  "threads": 12,
+  "elapsed_s": 1803.5,
+  "ops": 949011,
+  "errors": 0,
+  "first_errors": [],
+  "latency_ms": {
+    "map": {
+      "n": 500000,
+      "p50": 14.78,
+      "p95": 30.38,
+      "p99": 39.18,
+      "max": 78.21
+    },
+    "temp": {
+      "n": 43712,
+      "p50": 117.26,
+      "p95": 194.97,
+      "p99": 217.33,
+      "max": 306.22
+    },
+    "state": {
+      "n": 109346,
+      "p50": 31.76,
+      "p95": 53.07,
+      "p99": 64.01,
+      "max": 103.06
+    },
+    "eeprom": {
+      "n": 113896,
+      "p50": 15.48,
+      "p95": 39.56,
+      "p99": 50.4,
+      "max": 87.6
+    }
+  },
+  "health_before": "health=0x01 err_bus=3",
+  "health_after": "health=0x01 err_bus=3",
+  "final_100_map_fail": 0,
+  "dmesg_new": 0,
+  "fuse_rss_kb": [
+    2044,
+    2212
+  ],
+  "failed_units": 0
+}

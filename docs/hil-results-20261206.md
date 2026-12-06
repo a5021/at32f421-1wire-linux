@@ -247,3 +247,26 @@ Kernel and FUSE changes were validated on the bench at 400 kHz:
 
 The new lifecycle check `L06` sets a known RTC value, resets the bridge and
 verifies the time survives.
+
+## 30-minute full-stack soak (2026-12-06)
+
+`dense.py` for 30 minutes with 12 threads, plus a parallel web poller that
+exercised the REST/ioctl paths (`/api/status` 1 s, `/api/map` and `/api/pio`
+5 s, `/api/eeprom` 15 s).
+
+- **949,011 operations, 0 errors**, final 100 map reads 0, dmesg clean,
+  0 failed units;
+- map p50 14.8 ms / p99 39.2 ms;
+- temps p50 117 ms / p99 217 ms (12-thread client CPU saturation; idle is
+  ~0.4 ms per file);
+- DS2413 state p50 31.8 ms / p99 64 ms;
+- cached EEPROM p50 15.5 ms / p99 50.4 ms;
+- FUSE RSS 2044 -> 2212 KB (+8.2 %);
+- web poller: 2474 requests, 0 non-200 / bad JSON.
+
+`health` latched 3 controller BUSERR events during the run (`err_bus=3`, no
+data errors, no dmesg errors); the earlier 10-minute soak without the web
+poller had none.  The extra I2C/ioctl traffic from the web poller is the
+likely trigger; all three were absorbed by the driver retries.  EEPROM
+contents and the DS2413 latch were unchanged; `health` was cleared and the
+target left at 400 kHz with `health=0x00`.
