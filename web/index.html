@@ -3,44 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AT32F421 1-Wire Console v0.10.11</title>
+<title>AT32F421 1-Wire Console v0.10.13</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:13px}
-header{padding:10px 16px;background:#121821;border-bottom:1px solid #1f2a36;display:flex;align-items:center;gap:12px}
-header h1{margin:0;font-size:15px;color:#7dd3fc}
-header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px}
+body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:14px;line-height:1.45}
+header{padding:10px 16px;background:#121821;border-bottom:1px solid #1f2a36;display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
+header h1{margin:0;font-size:clamp(14px,2.5vw,16px);color:#7dd3fc;white-space:nowrap}
+header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px;white-space:nowrap}
+header .ver{background:#5a1f1f;color:#fca5a5;font-weight:bold}
 .tabs{display:flex;gap:2px;padding:8px 16px 0;background:#0b0f14;border-bottom:1px solid #1f2a36;flex-wrap:wrap}
-.tab{padding:6px 12px;cursor:pointer;border:1px solid #1f2a36;border-bottom:none;border-radius:6px 6px 0 0;background:#0e141b;color:#9fb3c8}
+.tab{padding:8px 14px;cursor:pointer;border:1px solid #1f2a36;border-bottom:none;border-radius:6px 6px 0 0;background:#0e141b;color:#9fb3c8;white-space:nowrap;font-size:13px;user-select:none}
 .tab.active{background:#121821;color:#7dd3fc;border-color:#2a3a4a}
 main{padding:12px 16px}
 section{display:none} section.active{display:block}
 .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
-.card{background:#121821;border:1px solid #1f2a36;border-radius:8px;padding:10px}
+.card{background:#121821;border:1px solid #1f2a36;border-radius:8px;padding:10px;min-width:0}
 .card h3{margin:0 0 8px;font-size:12px;color:#7dd3fc;text-transform:uppercase;letter-spacing:.5px}
-.kv{display:grid;grid-template-columns:110px 1fr;gap:2px 8px}
-.kv .k{color:#7a8fa3} .kv .v{color:#e6f0fa}
-.tempgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px}
+.kv{display:grid;grid-template-columns:104px 1fr;gap:2px 8px}
+.kv .k{color:#7a8fa3} .kv .v{color:#e6f0fa;overflow-wrap:anywhere}
+.tempgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px}
 .temp{background:#0e141b;border:1px solid #1f2a36;border-radius:6px;padding:6px;text-align:center}
 .temp .id{font-size:10px;color:#7a8fa3} .temp .val{font-size:16px;font-weight:bold}
-.good{color:#4ade80} warn{color:#fbbf24} bad{color:#f87171}
-.hex{font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
-.hexrow{display:flex;gap:8px;align-items:center}
-.hexoff{color:#5a6f85;width:36px}
-.hexbytes{display:flex;gap:2px;flex-wrap:wrap}
-.hexbytes span{width:22px;text-align:center;cursor:pointer;border-radius:3px;padding:1px}
+.good{color:#4ade80} .bad{color:#f87171}
+.hex{font-family:ui-monospace,monospace;font-size:12px;line-height:1.5;overflow-x:auto}
+.hexrow{display:flex;gap:8px;align-items:flex-start}
+.hexoff{color:#5a6f85;width:34px;flex:none}
+.hexbytes{display:flex;gap:2px;flex-wrap:wrap;min-width:0}
+.hexbytes span{width:22px;text-align:center;cursor:pointer;border-radius:3px;padding:1px;flex:none}
 .hexbytes span:hover{background:#2a3a4a}
-.hexascii{color:#5a6f85;letter-spacing:1px}
+.hexascii{color:#5a6f85;letter-spacing:1px;white-space:nowrap}
 .legend{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:11px}
 .legend span{display:inline-flex;align-items:center;gap:4px}
 .legend i{width:10px;height:10px;display:inline-block;border-radius:2px}
-input,button,select,textarea{background:#0e141b;color:#d6e2ee;border:1px solid #2a3a4a;border-radius:4px;padding:4px 8px;font-family:inherit;font-size:12px}
-button{cursor:pointer;background:#1f3a5a} button:hover{background:#2a4a7a} button.danger{background:#5a1f1f}
+input,button,select,textarea{background:#0e141b;color:#d6e2ee;border:1px solid #2a3a4a;border-radius:5px;padding:7px 10px;font-family:inherit;font-size:13px}
+input{max-width:100%}
+button{cursor:pointer;background:#1f3a5a;min-height:36px} button:hover{background:#2a4a7a} button.danger{background:#5a1f1f}
 textarea{width:100%;font-family:inherit}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
 canvas{width:100%;height:160px;background:#0e141b;border:1px solid #1f2a36;border-radius:6px}
-small{color:#7a8fa3}
-.tooltip{position:fixed;background:#000;border:1px solid #444;padding:4px 6px;font-size:11px;border-radius:4px;pointer-events:none;display:none;z-index:10}
+small{color:#7a8fa3;display:block;margin-top:6px}
+.tooltip{position:fixed;background:#000;border:1px solid #444;padding:4px 6px;font-size:11px;border-radius:4px;pointer-events:none;display:none;z-index:50}
+table{font-size:12px}
+pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* tablet */
+@media (max-width:820px){
+  .grid{grid-template-columns:1fr 1fr}
+  .kv{grid-template-columns:96px 1fr}
+  .hexascii{display:none}
+}
+/* phone */
+@media (max-width:600px){
+  body{font-size:14px}
+  header{padding:8px 10px;gap:6px}
+  header h1{font-size:14px}
+  header .ver{display:none}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;padding:6px 8px 0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{padding:8px 12px;font-size:12px}
+  main{padding:8px}
+  .grid{grid-template-columns:1fr}
+  .card{padding:8px}
+  .kv{grid-template-columns:88px 1fr;gap:2px 6px}
+  .kv .k{font-size:12px}
+  .tempgrid{grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+  .temp .val{font-size:15px}
+  .hex{font-size:11px}
+  .hexbytes span{width:19px}
+  .hexoff{width:28px}
+  .row{gap:6px}
+  .row input{flex:1 1 120px;min-width:0}
+  .row button{flex:0 0 auto}
+  input,button,select,textarea{font-size:13px;padding:8px 10px}
+  canvas{height:130px}
+  .card h3{font-size:11px}
+}
 </style>
 </head>
 <body>
@@ -50,7 +87,7 @@ if(location.pathname==='/' && !location.search){location.replace('/?v=0.10.11');
 </script>
 <header>
   <h1>AT32F421 1-Wire Console</h1>
-  <span class="pill" style="background:#5a1f1f;color:#fca5a5;font-weight:bold">PAGE v0.10.11</span>
+  <span class="pill ver">PAGE v0.10.13</span>
   <span class="pill" id="conn">connecting…</span>
   <span class="pill" id="overlay">overlay: ?</span>
   <span class="pill" id="speedpill">speed: ?</span>
