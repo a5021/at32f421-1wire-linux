@@ -3,14 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AT32F421 1-Wire Console v0.10.13</title>
+<title>AT32F421 1-Wire Console</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:14px;line-height:1.45}
 header{padding:10px 16px;background:#121821;border-bottom:1px solid #1f2a36;display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
 header h1{margin:0;font-size:clamp(14px,2.5vw,16px);color:#7dd3fc;white-space:nowrap}
 header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px;white-space:nowrap}
-header .ver{background:#5a1f1f;color:#fca5a5;font-weight:bold}
 .tabs{display:flex;gap:2px;padding:8px 16px 0;background:#0b0f14;border-bottom:1px solid #1f2a36;flex-wrap:wrap}
 .tab{padding:8px 14px;cursor:pointer;border:1px solid #1f2a36;border-bottom:none;border-radius:6px 6px 0 0;background:#0e141b;color:#9fb3c8;white-space:nowrap;font-size:13px;user-select:none}
 .tab.active{background:#121821;color:#7dd3fc;border-color:#2a3a4a}
@@ -68,7 +67,6 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
   body{font-size:14px}
   header{padding:8px 10px;gap:6px}
   header h1{font-size:14px}
-  header .ver{display:none}
   .tabs{flex-wrap:nowrap;overflow-x:auto;padding:6px 8px 0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
   .tab{padding:8px 12px;font-size:12px}
@@ -92,13 +90,8 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<script>
-// Bust any stale browser cache of "/" by moving to a versioned URL.
-if(location.pathname==='/' && !location.search){location.replace('/?v=0.10.11');}
-</script>
 <header>
   <h1>AT32F421 1-Wire Console</h1>
-  <span class="pill ver">PAGE v0.10.13</span>
   <span class="pill" id="conn">connecting…</span>
   <span class="pill" id="overlay">overlay: ?</span>
   <span class="pill" id="speedpill">speed: ?</span>
