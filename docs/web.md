@@ -72,10 +72,10 @@ Up to four SSE clients are served concurrently; more get HTTP 503.
 - The DS2413 switches reflect the last *commanded* latch; the sampled
   `raw`/`latches`/`pins` are shown separately as readback.
 
-- DS18B20 scratchpads are read by selecting each sensor through the
-  `selected` sysfs attribute and waiting for the next bridge cycle.  The
-  first refresh takes about 12 s for seven sensors; the result is cached for
-  30 s and the UI shows `refreshing…` until it is ready.
+- DS18B20 scratchpads are read directly with `Match ROM` + `Read
+  Scratchpad (0xBE)` through the raw ioctl, one transaction per sensor, so a
+  refresh takes only a few milliseconds and does not disturb the manager's
+  selected sensor.
 - Mailbox and EEPROM hex dumps show a tooltip per byte (bit decoding for the
   mailbox control/flag/status bytes, block/offset/ASCII for the EEPROM).  On
   touch screens a tap pins the tooltip.

@@ -634,6 +634,36 @@ def suite_driver(s):
             return got == pattern and restored == orig, \
                 "write=%s restore=%s" % (got.hex(), restored.hex())
         s.run("V29", "DS2431 write/restore", d29)
+
+        def d30():
+            m = read_file(SYSFS + "/raw")
+            count = min(m[4], 16)
+            with open(SYSFS + "/selected") as fh:
+                orig = int(fh.read().strip())
+            ok = True
+            seen = []
+            try:
+                for idx in range(count):
+                    with open(SYSFS + "/selected", "w") as fh:
+                        fh.write(str(idx))
+                    got = None
+                    for _ in range(16):
+                        time.sleep(0.25)
+                        m = read_file(SYSFS + "/raw")
+                        if (m[0x61] & 0x0F) != idx:
+                            continue
+                        sp = m[0x70:0x79]
+                        if sp != b"\xff" * 9 and crc8_dallas(sp[:8]) == sp[8]:
+                            got = sp.hex()
+                            break
+                    seen.append(got)
+                    ok = ok and got is not None
+            finally:
+                with open(SYSFS + "/selected", "w") as fh:
+                    fh.write(str(orig))
+            return ok, "sensors=%d ok=%d/%d" % \
+                (count, sum(1 for v in seen if v), count)
+        s.run("V30", "selected scratchpad", d30)
     finally:
         os.close(fd)
 

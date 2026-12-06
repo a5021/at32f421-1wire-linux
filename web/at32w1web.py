@@ -269,9 +269,6 @@ def ioctl_ds2413_write(value):
         os.close(fd)
 
 # ---- DS18B20 scratchpads ----
-_DS_LOCK = threading.Lock()
-_DS = {"ts": 0.0, "scratch": {}, "refreshing": False}
-
 def crc8_ds18b20(data):
     crc = 0
     for b in data:
@@ -320,51 +317,27 @@ def ds18b20_base():
     return sensors
 
 def ds18b20_snapshot():
+    # A direct Match ROM + Read Scratchpad is fast and does not disturb the
+    # manager's selected sensor.
     base = ds18b20_base()
-    with _DS_LOCK:
-        scratch = dict(_DS["scratch"])
-        refreshing = _DS["refreshing"]
-        ts = _DS["ts"]
     for s in base:
-        s["scratch"] = scratch.get(s["rom"])
-    return {"sensors": base, "refreshing": refreshing, "ts": ts}
-
-def ds18b20_refresh_thread():
-    try:
-        result = {}
-        sel_path = os.path.join(BRIDGE, "selected")
-        for s in ds18b20_base():
+        rom = bytes.fromhex(s["rom"].replace("-", ""))
+        s["scratch"] = None
+        for attempt in range(3):
+            # Back-to-back frames can be dropped by the bridge; a short gap
+            # makes every sensor answer reliably.
+            time.sleep(0.05 if attempt else 0.02)
             try:
-                with open(sel_path, "w") as f:
-                    f.write(str(s["index"]))
+                r = ioctl_raw(0, [0x55] + list(rom) + [0xBE], 9, 0)
             except OSError:
-                break
-            sp = None
-            for _ in range(10):
-                time.sleep(0.5)
-                m = read_map()
-                if m is None or (m[0x61] & 0x0F) != s["index"]:
-                    continue
-                cand = m[0x70:0x79]
-                sp = cand
-                if cand != b"\xff" * 9 and crc8_ds18b20(cand[:8]) == cand[8]:
+                continue
+            if r.get("status") == 0 and len(r.get("rx", [])) == 9:
+                sp = decode_scratchpad(bytes(r["rx"]))
+                if sp and sp["crc_ok"]:
+                    s["scratch"] = sp
                     break
-            result[s["rom"]] = decode_scratchpad(sp) if sp else None
-        with _DS_LOCK:
-            _DS["scratch"] = result
-            _DS["ts"] = time.time()
-    finally:
-        with _DS_LOCK:
-            _DS["refreshing"] = False
-
-def ds18b20_maybe_refresh(max_age=30.0):
-    with _DS_LOCK:
-        if _DS["refreshing"]:
-            return
-        if _DS["ts"] and (time.time() - _DS["ts"]) < max_age:
-            return
-        _DS["refreshing"] = True
-    threading.Thread(target=ds18b20_refresh_thread, daemon=True).start()
+                s["scratch"] = sp
+    return {"sensors": base, "refreshing": False, "ts": time.time()}
 
 # ---- status aggregator ----
 def status():
@@ -603,7 +576,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import hashlib
             self._json(200, {"data": list(b), "md5": hashlib.md5(b).hexdigest()}); return
         if path == "/api/ds18b20":
-            ds18b20_maybe_refresh()
             self._json(200, ds18b20_snapshot()); return
         if path == "/api/pio":
             raw, text = read_pio()
@@ -724,10 +696,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/ds18b20/refresh":
-            with _DS_LOCK:
-                _DS["ts"] = 0.0
-            ds18b20_maybe_refresh(0)
-            self._json(200, {"ok": True}); return
+            self._json(200, ds18b20_snapshot()); return
         if path == "/api/eeprom/write":
             block = num("block", 0, 15)
             data = body.get("data", [])

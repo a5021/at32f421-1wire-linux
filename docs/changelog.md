@@ -4,8 +4,8 @@
 
 ### DS18B20 tab and byte tooltips
 - Web: new DS18B20 tab with ROM, temperature, status, TH/TL, config,
-  resolution, CRC and the 9-byte scratchpad.  Scratchpads are fetched in the
-  background through the new `selected` sysfs attribute and cached for 30 s.
+  resolution, CRC and the 9-byte scratchpad.  Scratchpads are read directly
+  with Match ROM + Read Scratchpad (0xBE), one raw transaction per sensor.
 - Web: Mailbox and EEPROM hex dumps now have per-byte tooltips (bit decoding
   for CTRL/FLAGS/STATUS; block/offset/ASCII for the EEPROM); tapping pins
   the tooltip on touch screens.
