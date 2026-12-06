@@ -46,6 +46,7 @@ small{color:#7a8fa3}
 <body>
 <header>
   <h1>AT32F421 1-Wire Console</h1>
+  <span class="pill" style="background:#5a1f1f;color:#fca5a5;font-weight:bold">PAGE v0.10.8 — if you see an older version, clear browser cache (Ctrl+Shift+Delete)</span>
   <span class="pill" id="conn">connecting…</span>
   <span class="pill" id="overlay">overlay: ?</span>
   <span class="pill" id="speedpill">speed: ?</span>
@@ -253,6 +254,8 @@ tabs.forEach(t=>t.addEventListener('click',()=>{
 }));
 async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
 async function get(url){const r=await fetch(url);return r.json();}
+function $(id){return document.getElementById(id);}
+function setText(id,val){const el=$(id);if(el)el.textContent=val;}
 
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
 function fmtTemp(mc){if(mc===null)return '—';return (mc/1000).toFixed(2);}
@@ -292,30 +295,30 @@ function renderHealthBits(b){
 }
 
 function renderStatus(s){
-  document.getElementById('conn').textContent='live';
-  document.getElementById('ver').textContent=s.version;
-  document.getElementById('devs').textContent=s.devices;
-  document.getElementById('health').textContent=s.health;
-  document.getElementById('errbus').textContent=s.err_bus;
-  document.getElementById('speed').textContent=s.speed;
-  document.getElementById('rtc').textContent=s.rtc;
-  document.getElementById('hostnow').textContent=s.host_now;
-  document.getElementById('rtcdelta').textContent=s.rtc_delta;
-  document.getElementById('paused').textContent=s.paused;
-  document.getElementById('pio').textContent=s.pio_text||s.pio_raw;
-  document.getElementById('latches').textContent=s.latches;
-  document.getElementById('pins').textContent=s.pins;
-  if(document.getElementById('pio2'))document.getElementById('pio2').textContent=s.pio_text||s.pio_raw;
-  if(document.getElementById('latches2'))document.getElementById('latches2').textContent=s.latches;
-  if(document.getElementById('pins2'))document.getElementById('pins2').textContent=s.pins;
-  document.getElementById('speedpill').textContent='speed: '+s.speed;
-  document.getElementById('healthpill').textContent='health: '+s.health;
+  setText('conn','live');
+  setText('ver',s.version);
+  setText('devs',s.devices);
+  setText('health',s.health);
+  setText('errbus',s.err_bus);
+  setText('speed',s.speed);
+  setText('rtc',s.rtc);
+  setText('hostnow',s.host_now);
+  setText('rtcdelta',s.rtc_delta);
+  setText('paused',s.paused);
+  setText('pio',s.pio_text||s.pio_raw);
+  setText('latches',s.latches);
+  setText('pins',s.pins);
+  if(document.getElementById('pio2'))setText('pio2',s.pio_text||s.pio_raw);
+  if(document.getElementById('latches2'))setText('latches2',s.latches);
+  if(document.getElementById('pins2'))setText('pins2',s.pins);
+  setText('speedpill','speed: '+s.speed);
+  setText('healthpill','health: '+s.health);
   renderHealthBits(s.health_byte);
   const tg=document.getElementById('temps');
   tg.innerHTML=s.temps.map(t=>'<div class="temp"><div class="id">'+esc(t.id)+'</div><div class="val '+(t.mc===null?'bad':'good')+'">'+fmtTemp(t.mc)+'</div></div>').join('');
   pushChart(s.temps);
   // header overlay
-  fetch('/api/system').then(r=>r.json()).then(sys=>{document.getElementById('overlay').textContent='overlay: '+(sys.overlay||'').split('user_overlays=')[1]||'?';}).catch(()=>{});
+  fetch('/api/system').then(r=>r.json()).then(sys=>{setText('overlay','overlay: '+(sys.overlay||'').split('user_overlays=')[1]||'?');}).catch(()=>{});
 }
 
 let mapData=null;
@@ -349,20 +352,20 @@ function renderMap(m){
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
-async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))document.getElementById('latches2').textContent=p.latches;if(document.getElementById('pins2'))document.getElementById('pins2').textContent=p.pins;}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
-async function loadEeprom(){const m=await get('/api/eeprom');document.getElementById('eeprommd5').textContent=m.md5;const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
+async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
+async function loadEeprom(){const m=await get('/api/eeprom');setText('eeprommd5',m.md5);const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diag').innerHTML=h;}
-async function loadEvents(){const e=await get('/api/events');document.getElementById('events').textContent=JSON.stringify(e,null,2);}
-async function loadDmesg(){const d=await get('/api/dmesg');document.getElementById('dmesg').textContent=d.text;}
+async function loadEvents(){try{const e=await get('/api/events');const el=document.getElementById('events');if(el)el.textContent=JSON.stringify(e,null,2);}catch(err){const el=document.getElementById('events');if(el)el.textContent='ERR: '+err;}}
+async function loadDmesg(){const d=await get('/api/dmesg');setText('dmesg',d.text);}
 async function loadSystem(){const s=await get('/api/system');document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
-async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});document.getElementById('rawresult').textContent=JSON.stringify(r,null,2);}
+async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});setText('rawresult',JSON.stringify(r,null,2));}
 function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');
-es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){document.getElementById('conn').textContent='JS error: '+err;console.error(err);}};
-es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};
-window.onerror=(msg,src,line)=>{document.getElementById('conn').textContent='ERR: '+msg+' (line '+line+')';console.error(msg,src,line);};
-setInterval(()=>{document.getElementById('conn').textContent='live';},5000);
+es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){setText('conn','JS error: '+err);console.error(err);}};
+es.onerror=()=>{setText('conn','disconnected');};
+window.onerror=(msg,src,line)=>{setText('conn','ERR: '+msg+' (line '+line+')');console.error(msg,src,line);};
+setInterval(()=>{setText('conn','live');},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
 window.addEventListener('load',()=>{refresh();});
 </script>
