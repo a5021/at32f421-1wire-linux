@@ -222,6 +222,7 @@ if(location.pathname==='/' && !location.search){location.replace('/?v=0.10.11');
       </label>
     </div>
     <div class="kv">
+      <div class="k">commanded</div><div class="v" id="pio-cmd">-</div>
       <div class="k">raw (sampled)</div><div class="v" id="pio2">loading...</div>
       <div class="k">latches</div><div class="v" id="latches2">-</div>
       <div class="k">pins</div><div class="v" id="pins2">-</div>
@@ -373,7 +374,7 @@ function renderStatus(s){
   if(document.getElementById('pio2'))setText('pio2',s.pio_text||s.pio_raw);
   if(document.getElementById('latches2'))setText('latches2',s.latches);
   if(document.getElementById('pins2'))setText('pins2',s.pins);
-  syncPioSwitches(s.latches);
+  initPioSwitches();
   setText('speedpill','speed: '+s.speed);
   setText('healthpill','health: '+s.health);
   renderHealthBits(s.health_byte);
@@ -415,28 +416,31 @@ function renderMap(m){
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
 async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
-let curLatch=0, pioPendingUntil=0;
+let curLatch=null;
 function renderPioSwitches(l){
-  l=(l==null?0:l)&3;
+  l=(l==null?0:l)&3; curLatch=l;
   const a=document.getElementById('pioa'), b=document.getElementById('piob');
   if(a)a.checked=!!(l&1);
   if(b)b.checked=!!(l&2);
   setText('pioa-state',(l&1)?'ON':'OFF');
   setText('piob-state',(l&2)?'ON':'OFF');
+  setText('pio-cmd','PIOA='+((l&1)?'ON':'OFF')+'  PIOB='+((l&2)?'ON':'OFF'));
 }
-function syncPioSwitches(latches){
-  if(Date.now()<pioPendingUntil)return; // keep the optimistic state for a moment
-  curLatch=(latches==null?0:latches)&3;
-  renderPioSwitches(curLatch);
+function initPioSwitches(){
+  if(curLatch!==null)return;
+  const a=document.getElementById('pioa'), b=document.getElementById('piob');
+  if(!a||!b)return;
+  renderPioSwitches((a.checked?1:0)|(b.checked?2:0));
 }
 function toggleLatch(bit,on){
-  let l=curLatch&3;
+  if(curLatch===null)initPioSwitches();
+  const prev=curLatch&3;
+  let l=prev;
   if(on)l|=(1<<bit); else l&=~(1<<bit);
-  curLatch=l; pioPendingUntil=Date.now()+4000;
   renderPioSwitches(l);
-  post('/api/pio',{value:l});
+  post('/api/pio',{value:l}).then(r=>{if(!r||r.error)renderPioSwitches(prev);});
 }
-async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);syncPioSwitches(p.latches);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
+async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
 async function loadEeprom(){const m=await get('/api/eeprom');setText('eeprommd5',m.md5);const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
@@ -451,7 +455,7 @@ es.onerror=()=>{setText('conn','disconnected');};
 window.onerror=(msg,src,line)=>{setText('conn','ERR: '+msg+' (line '+line+')');console.error(msg,src,line);};
 setInterval(()=>{setText('conn','live');},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
-window.addEventListener('load',()=>{refresh();});
+window.addEventListener('load',()=>{initPioSwitches();refresh();});
 </script>
 </body>
 </html>

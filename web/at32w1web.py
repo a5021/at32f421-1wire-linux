@@ -92,6 +92,10 @@ def bridge_path():
 
 BRIDGE, BUS, ADDR = bridge_path()
 
+# Last commanded DS2413 latch value (0..3).  Used for the switch state so a
+# lagging periodic sample cannot make the toggles flicker.
+LAST_PIO = None
+
 def read_map():
     p = os.path.join(BRIDGE, "raw")
     b = read_file(p)
@@ -370,19 +374,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     try:
                         pio_raw, pio_text = read_pio()
                         latches, pins = decode_latches(pio_raw)
+                        cmd = LAST_PIO if LAST_PIO is not None else latches
                         import re
                         data = re.sub(r'id="pio2">[^<]*</div>', 'id="pio2">%s</div>' % (pio_text or pio_raw), data)
                         data = re.sub(r'id="latches2">[^<]*</div>', 'id="latches2">%s</div>' % (latches if latches is not None else "-"), data)
                         data = re.sub(r'id="pins2">[^<]*</div>', 'id="pins2">%s</div>' % (pins if pins is not None else "-"), data)
-                        if latches is not None:
-                            if latches & 1:
+                        if cmd is not None:
+                            data = re.sub(r'id="pioa" checked onchange', 'id="pioa" onchange', data)
+                            data = re.sub(r'id="piob" checked onchange', 'id="piob" onchange', data)
+                            if cmd & 1:
                                 data = data.replace('id="pioa" onchange', 'id="pioa" checked onchange')
-                            if latches & 2:
+                            if cmd & 2:
                                 data = data.replace('id="piob" onchange', 'id="piob" checked onchange')
                             data = re.sub(r'id="pioa-state">[^<]*</span>',
-                                          'id="pioa-state">%s</span>' % ('ON' if latches & 1 else 'OFF'), data)
+                                          'id="pioa-state">%s</span>' % ('ON' if cmd & 1 else 'OFF'), data)
                             data = re.sub(r'id="piob-state">[^<]*</span>',
-                                          'id="piob-state">%s</span>' % ('ON' if latches & 2 else 'OFF'), data)
+                                          'id="piob-state">%s</span>' % ('ON' if cmd & 2 else 'OFF'), data)
+                            data = re.sub(r'id="pio-cmd">[^<]*</div>',
+                                          'id="pio-cmd">PIOA=%s PIOB=%s</div>' % ('ON' if cmd & 1 else 'OFF', 'ON' if cmd & 2 else 'OFF'), data)
                     except Exception:
                         pass
                     data = data.encode("utf-8")
@@ -542,6 +551,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ioctl_ds2413_write(v)
             except Exception as e:
                 self._json(500, {"error": str(e)}); return
+            global LAST_PIO
+            LAST_PIO = v
             self._json(200, {"ok": True}); return
         if path == "/api/eeprom/write":
             block = int(body.get("block"))
