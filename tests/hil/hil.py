@@ -842,6 +842,11 @@ def suite_lifecycle(s):
     def l06():
         base = int(time.time()) - 30
         rtc = os.path.join(SYSFS, "rtc")
+        speed_path = os.path.join(SYSFS, "speed")
+        try:
+            speed = read_file(speed_path).strip()
+        except OSError:
+            speed = None
         with open(rtc, "w") as fh:
             fh.write(str(base))
         time.sleep(0.5)
@@ -850,6 +855,11 @@ def suite_lifecycle(s):
         time.sleep(3.0)
         if not wait_file(SYSFS + "/version", 10):
             return False, "bridge did not come back"
+        # The bridge reset returns REG_SPEED to its default; restore it.
+        if speed:
+            with open(speed_path, "w") as fh:
+                fh.write(speed.decode())
+            time.sleep(0.3)
         got = int(read_file(rtc).strip())
         return base <= got <= base + 120, "set=%d read=%d" % (base, got)
     s.run("L06", "RTC survives bridge reset", l06)
