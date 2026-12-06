@@ -9,7 +9,7 @@
 body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:14px;line-height:1.45}
 header{padding:10px 16px;background:#121821;border-bottom:1px solid #1f2a36;display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
 header h1{margin:0;font-size:clamp(14px,2.5vw,16px);color:#7dd3fc;white-space:nowrap}
-header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px;white-space:nowrap}
+header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px;white-space:nowrap;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tabs{display:flex;gap:2px;padding:8px 16px 0;background:#0b0f14;border-bottom:1px solid #1f2a36;flex-wrap:wrap}
 .tab{padding:8px 14px;cursor:pointer;border:1px solid #1f2a36;border-bottom:none;border-radius:6px 6px 0 0;background:#0e141b;color:#9fb3c8;white-space:nowrap;font-size:13px;user-select:none}
 .tab.active{background:#121821;color:#7dd3fc;border-color:#2a3a4a}
@@ -216,7 +216,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     </div>
     <div class="kv">
       <div class="k">commanded</div><div class="v" id="pio-cmd">-</div>
-      <div class="k">raw (sampled)</div><div class="v" id="pio2">loading...</div>
+      <div class="k">raw</div><div class="v" id="pio2">loading...</div>
       <div class="k">latches</div><div class="v" id="latches2">-</div>
       <div class="k">pins</div><div class="v" id="pins2">-</div>
     </div>
@@ -305,6 +305,8 @@ tabs.forEach(t=>t.addEventListener('click',()=>{
   t.classList.add('active');
   document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
   document.getElementById(t.dataset.tab).classList.add('active');
+  const bar=t.parentElement;
+  if(bar)bar.scrollTo({left:Math.max(0,t.offsetLeft-8),behavior:'smooth'});
   refresh();
   if(t.dataset.tab==='pio')loadPio();
 }));
@@ -369,13 +371,13 @@ function renderStatus(s){
   if(document.getElementById('pins2'))setText('pins2',s.pins);
   initPioSwitches();
   setText('speedpill','speed: '+s.speed);
-  setText('healthpill','health: '+s.health);
+  setText('healthpill','health: '+(s.health_byte!==null?'0x'+s.health_byte.toString(16).padStart(2,'0'):'?'));
   renderHealthBits(s.health_byte);
   const tg=document.getElementById('temps');
   tg.innerHTML=s.temps.map(t=>'<div class="temp"><div class="id">'+esc(t.id)+'</div><div class="val '+(t.mc===null?'bad':'good')+'">'+fmtTemp(t.mc)+'</div></div>').join('');
   pushChart(s.temps);
   // header overlay
-  fetch('/api/system').then(r=>r.json()).then(sys=>{setText('overlay','overlay: '+(sys.overlay||'').split('user_overlays=')[1]||'?');}).catch(()=>{});
+  fetch('/api/system').then(r=>r.json()).then(sys=>{const m=(sys.overlay||'').match(/user_overlays=([^\s\n]+)/);setText('overlay','overlay: '+(m?m[1]:'?'));}).catch(()=>{});
 }
 
 let mapData=null;
@@ -452,5 +454,3 @@ window.addEventListener('load',()=>{initPioSwitches();refresh();});
 </script>
 </body>
 </html>
-PY
-echo done
