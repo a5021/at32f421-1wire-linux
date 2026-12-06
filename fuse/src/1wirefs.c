@@ -404,11 +404,11 @@ static int resolve(const char *path, struct resolved *r)
 			if (!strcmp(file, "eeprom")) {
 				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
 				r->size = 128;
-				/* Read-only by default: DS2431 writes are still
-				 * unreliable on this bench and can block for
-				 * the full command timeout.  The raw ioctl
-				 * remains available for experiments. */
-				r->writable = false;
+				/* Block writes go through the firmware manager;
+				 * the first write after boot can take a few
+				 * seconds while the manager reaches its idle
+				 * window. */
+				r->writable = true;
 				return 0;
 			}
 		} else if (r->family == AT32_FAMILY_DS2413) {

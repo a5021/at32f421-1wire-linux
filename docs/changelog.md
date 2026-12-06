@@ -16,12 +16,18 @@
 - `1wirefs`: 200 ms map cache; a seven-temperature loop dropped from ~900 ms
   to ~2.6 ms (dense 2-minute check: 0 errors).
 - HIL driver suite now covers RTC read/write and a raw-mailbox reset.
+- DS2431 write recovery: the firmware now publishes after `CMD=9` instead of
+  starting the PIO sample immediately, giving the EEPROM time to finish
+  Copy Scratchpad.  Three write/restore cycles pass (first ~8.5 s,
+  subsequent ~0.3 s); FUSE `eeprom` is writable again and HIL covers both
+  raw and FUSE writes.
+- Firmware `v0.8.1`.
 - See `docs/hil-results-20261206.md`.
 
 ## 2026-12-05
 
 ### Firmware dependency
-- `main` (`v0.8.0`) in `a5021/at32f421-1wire`: register-map
+- `main` (`v0.8.1`) in `a5021/at32f421-1wire`: register-map
   `0x08`, raw 1-Wire mailbox (`REG_BANK`, reset/write/read/search/touch),
   `REG_CMD=6` software reset, pre-Convert strong pull-up for parasite
   DS18B20s.

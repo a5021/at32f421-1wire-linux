@@ -21,7 +21,7 @@
     2d-<rom>/
       id
       family
-      eeprom       128-byte DS2431 (cached, read-only by default)
+      eeprom       128-byte DS2431, 8-byte block read/write (cached reads)
     3a-<rom>/
       id
       family
@@ -42,8 +42,9 @@ ordinal; the ROM order follows the bridge's device ordinal.
 - The map CRC is validated before every use; a corrupt snapshot is retried.
 - The DS2431 is read in four 32-byte windows through `/dev/at32f421_raw` and
   cached; the first read takes about 1.7 s, later reads are instant.  Writes
-  are disabled in FUSE while they remain unreliable; use the raw
-  `AT32_IOC_DS2431_WRITE` ioctl for experiments.
+  use 8-byte blocks through the firmware `CMD_EEPROM_WRITE` manager path.
+  The first write after boot can take several seconds while the manager
+  reaches its idle window; subsequent writes are faster.
 - DS2413 `output` uses `/dev/at32f421_raw`.  Without that device, DS2431
   falls back to the map (block 0 only).
 - DS2413 `state` reads the driver's `/sys/bus/i2c/devices/<bus>-0042/pio`

@@ -154,3 +154,21 @@ for every file.  `bridge/raw` still forces a fresh read.
 The 10-minute dense result above was taken before this cache; the 2-minute
 dense run after it is clean.  The cache only reduces FUSE-side map fetches,
 it does not change the I2C transactions themselves.
+
+## DS2431 write recovery
+
+The write itself was already programming the EEPROM, but the bridge could
+reset right after `CMD=9` because the manager started the periodic DS2413
+sample immediately after Copy Scratchpad.  Firmware `v0.8.1` transitions to
+`MGR_PUBLISH` instead and lets the next 1-Wire cycle take the PIO sample.
+
+Bench results for three write/restore cycles on block 14:
+
+- all writes returned success and read back correctly;
+- first write after boot: ~8.5 s;
+- subsequent writes: ~0.3 s;
+- `health=0x10 err_bus=0` (recovered, no software reset during the writes).
+
+FUSE `eeprom` is writable again.  HIL covers both the raw
+`AT32_IOC_DS2431_WRITE` ioctl (`V29`) and the FUSE file write (`F31`), each
+writing a block and restoring the original contents.

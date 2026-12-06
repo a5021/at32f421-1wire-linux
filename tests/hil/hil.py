@@ -449,6 +449,7 @@ def _ioc(direction, nr, size):
 AT32_IOC_DS2431_WINDOW = _ioc(3, 6, 34)  # _IOWR('W', 6, window), size 34
 AT32_IOC_DS2413_READ = _ioc(2, 4, 1)    # _IOR('W', 4, __u8)
 AT32_IOC_DS2413_WRITE = _ioc(1, 5, 1)   # _IOW('W', 5, __u8)
+AT32_IOC_DS2431_WRITE = _ioc(1, 3, 9)   # _IOW('W', 3, ds2431_req)
 
 
 class RawReq(ctypes.Structure):
@@ -488,6 +489,18 @@ def ds2431_read_all(fd):
     for off in range(0, 128, 32):
         out += ds2431_window(fd, off, 32)
     return bytes(out)
+
+
+def ds2431_write(fd, block, data):
+    import ctypes as C
+
+    class Req(C.Structure):
+        _fields_ = [("block", C.c_uint8), ("data", C.c_uint8 * 8)]
+
+    req = Req(block)
+    for i, b in enumerate(data):
+        req.data[i] = b
+    do_ioctl(fd, AT32_IOC_DS2431_WRITE, C.addressof(req))
 
 
 def ds2413_read(fd):
@@ -597,6 +610,22 @@ def suite_driver(s):
                   req.status == D["OW_OK"])
             return ok, "flags=0x%02x status=%d" % (req.flags, req.status)
         s.run("V28", "raw mailbox reset", d28)
+
+        def d29():
+            orig = ds2431_window(fd, 112, 8)
+            pattern = bytes([0x5a, 0xa5, 0x11, 0x22,
+                             0x33, 0x44, 0x55, 0x66])
+            try:
+                ds2431_write(fd, 14, pattern)
+                time.sleep(0.4)
+                got = ds2431_window(fd, 112, 8)
+            finally:
+                ds2431_write(fd, 14, orig)
+                time.sleep(0.4)
+            restored = ds2431_window(fd, 112, 8)
+            return got == pattern and restored == orig, \
+                "write=%s restore=%s" % (got.hex(), restored.hex())
+        s.run("V29", "DS2431 write/restore", d29)
     finally:
         os.close(fd)
 
@@ -636,14 +665,23 @@ def suite_fuse(s):
     def f31():
         if not eep:
             return False, "no eeprom"
-        try:
-            with open(eep, "wb") as fh:
-                fh.write(b"\x00" * 8)
-        except OSError as exc:
-            return exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM), \
-                "errno=%d" % exc.errno
-        return False, "write unexpectedly succeeded"
-    s.run("F31", "EEPROM read-only", f31)
+        orig = read_file(eep)
+        if len(orig) != 128:
+            return False, "short eeprom"
+        pattern = bytes([0x5a, 0xa5, 0x11, 0x22,
+                         0x33, 0x44, 0x55, 0x66])
+        with open(eep, "r+b") as fh:
+            fh.seek(112)
+            fh.write(pattern)
+        data = read_file(eep)
+        got = data[112:120]
+        with open(eep, "r+b") as fh:
+            fh.seek(112)
+            fh.write(orig[112:120])
+        restored = read_file(eep)[112:120]
+        return got == pattern and restored == orig[112:120], \
+            "write=%s restore=%s" % (got.hex(), restored.hex())
+    s.run("F31", "EEPROM write/restore", f31)
 
     def f32():
         if not state:

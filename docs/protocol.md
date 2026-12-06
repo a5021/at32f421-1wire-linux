@@ -82,8 +82,11 @@ state machine (Write Scratchpad → read/verify → Copy Scratchpad → status).
    `REG_EEPROM_STATUS` is `0`.
 
 The manager performs the 1-Wire write; the host does not need a raw
-transaction.  On the current bench the Write Scratchpad phase can stall, so
-this path is marked experimental.
+transaction.  After the write/verify/copy sequence the manager publishes the
+map instead of immediately starting the PIO sample, leaving the DS2431 time
+to finish its internal programming before the next 1-Wire cycle.  The first
+write after boot can take several seconds while the manager reaches its idle
+window; later writes are faster.
 
 ## DS2413 PIO
 
@@ -100,7 +103,7 @@ window (bank 1):
 The normal TX lengths (4..9 bytes) do not reach these bytes; only a full
 20-byte generic transfer overwrites them temporarily.
 
-The driver exposes `0x7E` as `/sys/bus/i2c/devices/<bus>-0042/pio`, so a
+The driver exposes `0x5E` as `/sys/bus/i2c/devices/<bus>-0042/pio`, so a
 `state` read never performs a 1-Wire transaction.  A PIO write (`0x5A` +
 data + complement) still uses a raw mailbox transaction; the bridge answers
 `0xAA` on success.
@@ -112,8 +115,7 @@ uses the sampled value and the raw mailbox instead.
 
 ## Manager interaction
 
-The map-based driver leaves the autonomous manager running.  Raw DS2431
-block reads and DS2413 PIO operations pause the manager (`REG_CMD=4`), run the
-raw transaction, and reset the bridge (`REG_CMD=6`) so it returns to a clean
-autonomous state.  The DS2431 write uses `REG_CMD=9` and the manager's own
-state machine.
+The map-based driver leaves the autonomous manager running.  DS2431 block
+reads and DS2413 output use a short raw-mailbox transaction in the manager's
+service window; no pause or reset is needed.  The DS2431 write uses
+`REG_CMD=9` and the manager's own state machine.

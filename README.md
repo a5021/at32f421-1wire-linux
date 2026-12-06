@@ -27,11 +27,11 @@ register-map version `0x08`.
 | Device | Function | Linux access |
 |---|---|---|
 | DS18B20 | temperature sensor | `temperature` (read) |
-| DS2431 | 128-byte EEPROM | `eeprom` (read; write via raw ioctl, experimental) |
+| DS2431 | 128-byte EEPROM | `eeprom` (block read/write) |
 | DS2413 | two-channel PIO | `state` (read), `output` (write 0..3) |
 
-**Status:** temperatures, EEPROM reads, DS2413 PIO, bridge controls and
-400 kHz mode are stable. DS2431 writes remain experimental.
+**Status:** temperatures, DS2431 EEPROM read/write, DS2413 PIO, bridge
+controls and 400 kHz mode are stable.
 
 ## Architecture
 
@@ -140,9 +140,9 @@ hexdump -C /run/1wire/bridge/raw
 
 - `temperature` is in milli-degrees Celsius.  Reads share a 200 ms map cache,
   so reading all sensors does not fetch the map once per file.
-- `eeprom` is the 128-byte DS2431. The first read fetches it in four 32-byte
-  windows and caches it (about 1.7 s); later reads are instant. It is
-  read-only through FUSE while DS2431 writes remain experimental.
+- `eeprom` is the 128-byte DS2431, addressed in 8-byte blocks.  Reads are
+  cached after the first full fetch (about 1.7 s); writes go through the
+  firmware manager and the first write after boot can take several seconds.
 - `state` is the DS2413 PIO byte sampled once per bridge cycle.
 - `output` writes a 0..3 latch value.
 - `bridge/version`, `devices`, `health` and `paused` are status files.
@@ -169,8 +169,9 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
   `w1_bus_master` is not enabled: parasite-powered DS18B20 scratchpad reads
   are marginal at probe time, while the bridge already performs conversions.
 - DS2431 writes go through the firmware manager and the raw
-  `AT32_IOC_DS2431_WRITE` ioctl, but are still experimental. FUSE exposes the
-  EEPROM read-only.
+  `AT32_IOC_DS2431_WRITE` ioctl.  They are verified on the bench; the first
+  write after boot can take several seconds while the manager reaches its
+  idle window.
 - 400 kHz mode measures 400.0 kHz on the wire with the 440 kHz DT request.
   The driver reads registers with separate write and read transfers because
   the RK3x combined mode corrupts the last data bits at this speed.
@@ -182,7 +183,7 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 
 Hardware, firmware and bench tools live in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
-This driver targets firmware `v0.8.0` (register map `0x08`).
+This driver targets firmware `v0.8.1` (register map `0x08`).
 
 ## License
 
