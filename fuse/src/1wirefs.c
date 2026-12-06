@@ -648,11 +648,12 @@ static int fs_open(const char *path, struct fuse_file_info *fi)
 		return -EISDIR;
 	if ((fi->flags & O_ACCMODE) != O_RDONLY && !r.writable)
 		return -EACCES;
-	/* The EEPROM is block-addressed through the raw driver; page-cache
-	 * readahead would ask for a whole page at offset 0 and treat the
-	 * short block answer as EOF. */
-	if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom"))
-		fi->direct_io = 1;
+	/* All files are generated on demand and are shorter than the 4 KiB
+	 * readahead window.  Without direct I/O the kernel can cache a short
+	 * answer as a zero-padded page, which shows up as trailing NUL bytes
+	 * under concurrent reads.  The EEPROM additionally needs block-sized
+	 * reads, not page-sized readahead. */
+	fi->direct_io = 1;
 	return 0;
 }
 

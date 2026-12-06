@@ -94,3 +94,28 @@ python3 tests/hil/hil.py driver fuse direct fault lifecycle
 
 - `tests/hil/captures/hil_i2c363k.sr` — 400 kHz setting, SCL timing;
 - `tests/hil/captures/hil_i2c100_full.sr` — 100 kHz reference.
+
+## Dense 10-minute test
+
+At the measured 400.0 kHz setting, 12 threads, 7 temperatures:
+
+- **1,448,127 operations, 0 errors**;
+- health before/after `0x00 err_bus=0`;
+- final 100 map reads: 0 failures;
+- no new dmesg errors, 0 failed units;
+- FUSE RSS 1948 -> 2116 KB (+8.6 %).
+
+| Workload | samples | p50 | p99 | max |
+|---|---:|---:|---:|---:|
+| map (256 B) | 55,606 | 64.7 ms | 74.8 ms | 86.3 ms |
+| all temps (7 files) | 2,004 | 905.8 ms | 929.2 ms | 940.3 ms |
+| state | 9,308 | 129.4 ms | 141.4 ms | 151.0 ms |
+| cached EEPROM | 500,000 | 0.32 ms | 2.63 ms | 1449 ms (cold) |
+
+Two fixes were needed for this run:
+
+- `1wirefs` now opens all files with `direct_io`, so a short generated
+  answer cannot be cached as a zero-padded page (the dense test caught
+  trailing NULs in temperature reads).
+- `at32f421_w1` now retries magic/version mismatches and failed chunks
+  instead of returning `-ENODEV` on the first bad map attempt.

@@ -53,8 +53,13 @@ static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 
 	mutex_lock(&d->io_lock);
 	ret = i2c_master_send(d->client, &reg, 1);
-	if (ret == 1)
+	if (ret == 1) {
+		/* Give the bridge a moment to finish the STOP handling before
+		 * the new START; this removes the rare BUSERR seen when many
+		 * readers run at 400 kHz. */
+		usleep_range(5, 10);
 		ret = i2c_master_recv(d->client, buf, len);
+	}
 	mutex_unlock(&d->io_lock);
 
 	if (ret < 0)
@@ -113,22 +118,27 @@ static int at32_read_map_locked(struct at32f421 *d)
 	int ret;
 
 	for (int attempt = 0; attempt < AT32_MAP_RETRIES; attempt++) {
+		bool bad = false;
+
 		for (int off = 0; off < AT32_MAP_SIZE; off += 32) {
 			ret = at32_read_retry(d, (u8)off, &map[off], 32);
-			if (ret)
-				return ret;
+			if (ret) {
+				bad = true;
+				break;
+			}
 		}
-		if (map[REG_MAGIC] != 0x5Au)
-			return -ENODEV;
-		if (map[REG_VERSION] < AT32_MAP_VERSION)
-			return -EPROTO;
-		crc = at32_crc16_ccitt(map, sizeof(map));
-		if ((map[REG_MAP_CRC_L] == (u8)(crc & 0xFFu)) &&
-		    (map[REG_MAP_CRC_H] == (u8)(crc >> 8))) {
-			memcpy(d->map, map, sizeof(map));
-			return 0;
+		if (!bad && map[REG_MAGIC] == 0x5Au &&
+		    map[REG_VERSION] >= AT32_MAP_VERSION) {
+			crc = at32_crc16_ccitt(map, sizeof(map));
+			if ((map[REG_MAP_CRC_L] == (u8)(crc & 0xFFu)) &&
+			    (map[REG_MAP_CRC_H] == (u8)(crc >> 8))) {
+				memcpy(d->map, map, sizeof(map));
+				return 0;
+			}
 		}
-		usleep_range(1000, 2000);
+		/* A transient bus error or a torn read is retried; magic and
+		 * version mismatches are not terminal by themselves. */
+		usleep_range(2000, 5000);
 	}
 	return -EAGAIN;
 }
@@ -564,6 +574,17 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_WO(reset);
 
+static ssize_t clear_store(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 cmd = CMD_CLEAR_COUNTERS;
+	int ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(clear);
+
 static ssize_t at32_raw_read(struct file *filp, struct kobject *kobj,
 			     const struct bin_attribute *attr, char *buf,
 			     loff_t off, size_t count)
@@ -593,6 +614,7 @@ static struct attribute *at32_attrs[] = {
 	&dev_attr_rtc.attr,
 	&dev_attr_rescan.attr,
 	&dev_attr_reset.attr,
+	&dev_attr_clear.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(at32);
