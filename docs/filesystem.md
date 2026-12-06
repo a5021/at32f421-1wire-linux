@@ -80,6 +80,7 @@ echo 400 > /run/1wire/bridge/speed
 | `speed` | rw | 100 or 400 |
 | `rtc` | rw | Unix seconds |
 | `pio` | ro | DS2413 raw PIO byte, or `invalid` if the marker is stale |
+| `selected` | rw | DS18B20 index (0..15) whose scratchpad is published at `REG_SCRATCH` |
 | `raw` | ro | full 256-byte map (binary) |
 | `mailbox` | ro | 64-byte bank-1 raw mailbox (binary) |
 | `rescan` | wo | request a new ROM search |

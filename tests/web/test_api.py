@@ -38,6 +38,18 @@ class AbiTests(unittest.TestCase):
     def test_health(self):
         self.assertEqual(web.decode_health(0x11), ["BUSERR", "RECOVERED"])
 
+    def test_ds18b20_scratchpad(self):
+        sp = bytes([0xBE, 0x01, 75, 70, 0x7F, 0xFF, 0x02, 0x10, 0xFE])
+        d = web.decode_scratchpad(sp)
+        self.assertEqual(d["th"], 75)
+        self.assertEqual(d["tl"], 70)
+        self.assertEqual(d["config"], 0x7F)
+        self.assertEqual(d["resolution"], 12)
+        self.assertTrue(d["crc_ok"])
+        bad = bytearray(sp)
+        bad[8] ^= 0x01
+        self.assertFalse(web.decode_scratchpad(bytes(bad))["crc_ok"])
+
 
 class HttpTests(unittest.TestCase):
     @classmethod

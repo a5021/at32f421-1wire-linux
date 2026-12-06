@@ -67,6 +67,14 @@ table{font-size:12px}
 .maptable tbody tr.current{background:#122a1e;box-shadow:inset 3px 0 0 0 #4ade80}
 .maptable tbody tr.current td{color:#e6f0fa}
 .maptable tbody tr.current td:first-child{color:#4ade80;font-weight:bold}
+.tablewrap{overflow-x:auto}
+.dstbl{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}
+.dstbl th,.dstbl td{padding:6px 8px;border-bottom:1px solid #1f2a36;text-align:center;font-variant-numeric:tabular-nums}
+.dstbl th{color:#7a8fa3;font-size:11px;text-transform:uppercase;letter-spacing:.4px;background:#0e141b}
+.dstbl td:first-child,.dstbl th:first-child{text-align:left}
+.dstbl .ok{color:#4ade80;font-weight:bold}
+.dstbl .bad{color:#f87171;font-weight:bold}
+.dstbl .dim{color:#5a6f85}
 pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* tablet */
@@ -115,6 +123,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
   <div class="tab" data-tab="map">Registers</div>
   <div class="tab" data-tab="mailbox">Mailbox</div>
   <div class="tab" data-tab="eeprom">EEPROM</div>
+  <div class="tab" data-tab="ds18b20">DS18B20</div>
   <div class="tab" data-tab="pio">DS2413</div>
   <div class="tab" data-tab="raw">Raw TX</div>
   <div class="tab" data-tab="diag">Diagnostics</div>
@@ -207,6 +216,18 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <button onclick="writeEeprom()">Write</button>
     </div>
     <small>First write after boot can take several seconds.</small>
+  </div>
+</section>
+
+<section id="ds18b20">
+  <div class="card">
+    <h3>DS18B20 sensors</h3>
+    <div class="row">
+      <button onclick="refreshDs18b20()">Refresh scratchpads</button>
+      <span id="ds18status" class="sw-state">-</span>
+    </div>
+    <div id="ds18table"></div>
+    <small>Scratchpads are read by selecting each sensor and waiting for the next bridge cycle (about 1.7 s each).</small>
   </div>
 </section>
 
@@ -395,6 +416,31 @@ function renderStatus(s){
   pushChart(s.temps);
 }
 
+let tipPinned=false;
+function showTip(html,x,y){
+  const t=document.getElementById('tooltip');
+  t.innerHTML=html;
+  t.style.display='block';
+  const left=Math.min((window.innerWidth||800)-10,x+12);
+  t.style.left=left+'px';
+  t.style.top=(y+12)+'px';
+}
+function hideTip(force){
+  if(tipPinned && !force)return;
+  document.getElementById('tooltip').style.display='none';
+}
+function bindHexTips(root,descFn){
+  root.querySelectorAll('span[data-off]').forEach(el=>{
+    const off=+el.dataset.off, val=+el.dataset.val;
+    const html=descFn(off,val);
+    el.addEventListener('mouseenter',e=>{if(!tipPinned)showTip(html,e.clientX,e.clientY);});
+    el.addEventListener('mousemove',e=>{if(!tipPinned)showTip(html,e.clientX,e.clientY);});
+    el.addEventListener('mouseleave',()=>{if(!tipPinned)hideTip(true);});
+    el.addEventListener('click',e=>{tipPinned=true;showTip(html,e.clientX,e.clientY);e.stopPropagation();});
+  });
+}
+document.addEventListener('click',()=>{tipPinned=false;hideTip(true);});
+
 function renderMap(m){
   const rows=[];
   for(let off=0;off<256;off+=16){
@@ -402,74 +448,103 @@ function renderMap(m){
     let ascii='';
     for(let i=0;i<16;i++){
       const v=m.data[off+i];
-      const name=m.fields[off+i].name;
-      b+='<span data-off="'+(off+i)+'" data-name="'+(name||'')+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
+      b+='<span data-off="'+(off+i)+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
       ascii += (v>=32 && v<127)?String.fromCharCode(v):'.';
     }
     b+='</div><span class="hexascii">'+ascii+'</span></div>';
     rows.push(b);
   }
   document.getElementById('mapview').innerHTML=rows.join('');
-  // tooltip
-  document.querySelectorAll('#mapview span[data-off]').forEach(el=>{
-    el.addEventListener('mouseenter',e=>{
-      const t=document.getElementById('tooltip');
-      t.style.display='block';
-      t.textContent='0x'+(+el.dataset.off).toString(16).padStart(2,'0')+' = 0x'+(+el.dataset.val).toString(16).padStart(2,'0')+' ('+el.dataset.val+')'+(el.dataset.name?'  '+el.dataset.name:'');
-    });
-    el.addEventListener('mousemove',e=>{const t=document.getElementById('tooltip');t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';});
-    el.addEventListener('mouseleave',()=>{document.getElementById('tooltip').style.display='none';});
+  bindHexTips(document.getElementById('mapview'),(off,val)=>{
+    const name=(m.fields[off]&&m.fields[off].name)||'';
+    return '0x'+off.toString(16).padStart(2,'0')+' = 0x'+val.toString(16).padStart(2,'0')+' ('+val+')'+(name?'<br><b>'+name+'</b>':'');
   });
 }
 
 async function loadMap(){const m=await get('/api/map');renderMap(m);}
-async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
-let curLatch=null;
-function highlightLatch(l){
-  document.querySelectorAll('.maptable tbody tr[data-latch]').forEach(tr=>{
-    tr.classList.toggle('current', (parseInt(tr.dataset.latch,10)&3)===(l&3));
-  });
+
+const MB_CTRL=['START','STRONG','NO_RESET','RESET_ONLY','PULLUP_ONLY','SEARCH','TOUCH','RESET_AFTER'];
+const MB_FLAGS=['BUSY','DONE','ERROR','PRESENCE','STRONG','NO_PRESENCE'];
+const OW_STATUS=['OK','BUSY','NO_PRESENCE','CRC_ERROR','PARAM','BUS_ERROR','END','TIMEOUT'];
+function bitList(v,names){const on=[];for(let i=0;i<names.length;i++)if(v&(1<<i))on.push(names[i]);return on.length?on.join(', '):'none';}
+function mbDesc(rel,v){
+  const a=0x40+rel;
+  if(a===0x40)return 'CTRL 0x'+v.toString(16).padStart(2,'0')+'<br>'+bitList(v,MB_CTRL);
+  if(a===0x41)return 'FLAGS 0x'+v.toString(16).padStart(2,'0')+'<br>'+bitList(v,MB_FLAGS);
+  if(a===0x42)return 'TX_LEN = '+v;
+  if(a===0x43)return 'RX_LEN = '+v;
+  if(a===0x44)return 'PULLUP low = '+v;
+  if(a===0x45)return 'PULLUP high = '+v;
+  if(a===0x46)return 'STATUS = '+v+' ('+(OW_STATUS[v]||'?')+')';
+  if(a>=0x5D && a<=0x5F)return 'TX['+(a-0x4C)+'] PIO sample '+(a===0x5D?'status':a===0x5E?'raw':'marker 0xA5')+' = 0x'+v.toString(16).padStart(2,'0');
+  if(a>=0x4C && a<=0x5F)return 'TX['+(a-0x4C)+'] = 0x'+v.toString(16).padStart(2,'0');
+  if(a>=0x60)return 'RX['+(a-0x60)+'] = 0x'+v.toString(16).padStart(2,'0');
+  return 'mailbox 0x'+a.toString(16)+' = 0x'+v.toString(16).padStart(2,'0');
 }
-function renderPioSwitches(l){
-  l=(l==null?0:l)&3; curLatch=l;
-  const a=document.getElementById('pioa'), b=document.getElementById('piob');
-  if(a)a.checked=!!(l&1);
-  if(b)b.checked=!!(l&2);
-  setText('pioa-state',(l&1)?'ON':'OFF');
-  setText('piob-state',(l&2)?'ON':'OFF');
-  setText('pio-cmd','PIOA='+((l&1)?'ON':'OFF')+'  PIOB='+((l&2)?'ON':'OFF'));
-  highlightLatch(l);
+async function loadMailbox(){
+  const m=await get('/api/mailbox');
+  const rows=[];
+  for(let off=0;off<64;off+=16){
+    let b='<div class="hexrow"><span class="hexoff">'+(0x40+off).toString(16).padStart(2,'0')+'</span><div class="hexbytes">';
+    let a='';
+    for(let i=0;i<16;i++){
+      const v=m.data[off+i];
+      b+='<span data-off="'+off+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
+      a+=(v>=32&&v<127)?String.fromCharCode(v):'.';
+    }
+    b+='</div><span class="hexascii">'+a+'</span></div>';
+    rows.push(b);
+  }
+  document.getElementById('mbview').innerHTML=rows.join('');
+  bindHexTips(document.getElementById('mbview'),mbDesc);
 }
-function initPioSwitches(){
-  if(curLatch!==null)return;
-  const a=document.getElementById('pioa'), b=document.getElementById('piob');
-  if(!a||!b)return;
-  renderPioSwitches((a.checked?1:0)|(b.checked?2:0));
+
+function eeDesc(off,v){
+  const ch=(v>=32&&v<127)?String.fromCharCode(v):'.';
+  return 'EEPROM 0x'+off.toString(16).padStart(2,'0')+' = 0x'+v.toString(16).padStart(2,'0')+'<br>block '+(off>>3)+', byte '+(off&7)+", ASCII '"+ch+"'";
 }
-function applyLatch(l){
-  if(curLatch===null)initPioSwitches();
-  const prev=curLatch&3;
-  l&=3;
-  if(l===prev){renderPioSwitches(l);return;}
-  renderPioSwitches(l);
-  post('/api/pio',{value:l}).then(r=>{if(!r||r.error)renderPioSwitches(prev);});
+async function loadEeprom(){
+  const m=await get('/api/eeprom');
+  setText('eeprommd5',m.md5);
+  const rows=[];
+  for(let off=0;off<128;off+=16){
+    let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';
+    let a='';
+    for(let i=0;i<16;i++){
+      const v=m.data[off+i];
+      b+='<span data-off="'+(off+i)+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
+      a+=(v>=32&&v<127)?String.fromCharCode(v):'.';
+    }
+    b+='</div><span class="hexascii">'+a+'</span></div>';
+    rows.push(b);
+  }
+  document.getElementById('eepromview').innerHTML=rows.join('');
+  bindHexTips(document.getElementById('eepromview'),eeDesc);
 }
-function selectLatch(v){if(v>=0&&v<=3)applyLatch(v);}
-function toggleLatch(bit,on){
-  if(curLatch===null)initPioSwitches();
-  let l=curLatch&3;
-  if(on)l|=(1<<bit); else l&=~(1<<bit);
-  applyLatch(l);
+
+function renderDs18b20(d){
+  setText('ds18status',d.refreshing?'refreshing…':(d.ts?('updated '+new Date(d.ts*1000).toLocaleTimeString()):'no data'));
+  const rows=(d.sensors||[]).map(s=>{
+    const temp=(s.temp_mc==null)?'—':(s.temp_mc/1000).toFixed(2);
+    const st=OW_STATUS[s.status]||('0x'+s.status.toString(16));
+    const sp=s.scratch;
+    if(!sp)return '<tr><td>'+s.rom+'</td><td>'+temp+'</td><td>'+st+'</td><td colspan="6" class="dim">scratchpad not read</td></tr>';
+    const crc=sp.crc_ok?'<span class="ok">OK</span>':'<span class="bad">BAD</span>';
+    const raw=sp.raw.map(b=>b.toString(16).padStart(2,'0')).join(' ');
+    return '<tr><td>'+s.rom+'</td><td>'+temp+'</td><td>'+st+'</td><td>'+sp.th+'</td><td>'+sp.tl+'</td><td>0x'+sp.config.toString(16).padStart(2,'0')+'</td><td>'+sp.resolution+'</td><td>'+crc+'</td><td>'+raw+'</td></tr>';
+  }).join('');
+  document.getElementById('ds18table').innerHTML='<div class="tablewrap"><table class="dstbl"><thead><tr><th>ROM</th><th>temp °C</th><th>status</th><th>TH</th><th>TL</th><th>config</th><th>res</th><th>CRC</th><th>scratchpad</th></tr></thead><tbody>'+(rows||'<tr><td colspan="9" class="dim">no DS18B20 sensors</td></tr>')+'</tbody></table></div>';
+  if(d.refreshing)setTimeout(loadDs18b20,2000);
 }
-async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
-async function loadEeprom(){const m=await get('/api/eeprom');setText('eeprommd5',m.md5);const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
+async function loadDs18b20(){try{const d=await get('/api/ds18b20');renderDs18b20(d);}catch(e){setText('ds18status','ERR: '+e);}}
+async function refreshDs18b20(){try{await fetch('/api/ds18b20/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});}catch(e){}loadDs18b20();}
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
 async function loadEvents(){try{const e=await get('/api/events');const el=document.getElementById('events');if(el)el.textContent=JSON.stringify(e,null,2);}catch(err){const el=document.getElementById('events');if(el)el.textContent='ERR: '+err;}}
 async function loadDmesg(){const d=await get('/api/dmesg');setText('dmesg',d.text);}
 async function loadSystem(){const s=await get('/api/system');setText('overlay','overlay: '+(s.overlay_name||'?'));document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});setText('rawresult',JSON.stringify(r,null,2));}
-function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
+function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadDs18b20();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');
 es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){setText('conn','JS error: '+err);console.error(err);}};
 es.onerror=()=>{setText('conn','disconnected');};

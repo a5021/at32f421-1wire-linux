@@ -699,6 +699,48 @@ static ssize_t rtc_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RW(rtc);
 
+static ssize_t selected_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 sel;
+	int ret;
+
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_read_retry(d, REG_SELECTED, &sel, 1);
+	mutex_unlock(&d->lock);
+	if (ret)
+		return -EIO;
+	return sysfs_emit(buf, "%u\n", sel & 0x0Fu);
+}
+
+static ssize_t selected_store(struct device *dev,
+			      struct device_attribute *attr, const char *buf,
+			      size_t count)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u32 value;
+	u8 sel;
+	int ret;
+
+	ret = kstrtou32(buf, 0, &value);
+	if (ret)
+		return ret;
+	if (value > 15u)
+		return -EINVAL;
+	sel = (u8)value;
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_SELECTED, &sel, 1);
+	if (!ret)
+		at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(selected);
+
+
 static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
@@ -829,6 +871,7 @@ static struct attribute *at32_attrs[] = {
 	&dev_attr_pio.attr,
 	&dev_attr_speed.attr,
 	&dev_attr_rtc.attr,
+	&dev_attr_selected.attr,
 	&dev_attr_rescan.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_clear.attr,
@@ -1009,5 +1052,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.23");
+MODULE_VERSION("0.10.24");
 MODULE_LICENSE("GPL");

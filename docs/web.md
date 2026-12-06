@@ -41,6 +41,7 @@ cannot drive the bridge through the browser.
 | GET | `/api/map` | 256-byte map + register names |
 | GET | `/api/mailbox` | 64-byte bank-1 raw mailbox |
 | GET | `/api/eeprom` | 128-byte DS2431 + MD5 |
+| GET | `/api/ds18b20` | sensors, temperatures, status and cached scratchpads |
 | GET | `/api/pio` | raw/latches/pins |
 | GET | `/api/diag` | diagnostic registers |
 | GET | `/api/events` | event-log window and frame counters |
@@ -54,6 +55,7 @@ cannot drive the bridge through the browser.
 | POST | `/api/clear` | `{}` |
 | POST | `/api/pio` | `{"value":0..3}` |
 | POST | `/api/eeprom/write` | `{"block":0..15,"data":[8 bytes]}` |
+| POST | `/api/ds18b20/refresh` | `{}` — start a background scratchpad refresh |
 | POST | `/api/fault` | `{"code":1..10}` |
 | POST | `/api/raw` | `{"ctrl":0..255,"tx":[..],"rx_len":0..32,"pullup_ms":0..10000}` |
 | POST | `/api/services` | `{"action":"restart-1wirefs"\|"reload-module"\|"reboot"}` |
@@ -69,3 +71,11 @@ Up to four SSE clients are served concurrently; more get HTTP 503.
   If the filesystem is not mounted the daemon falls back to the raw ioctls.
 - The DS2413 switches reflect the last *commanded* latch; the sampled
   `raw`/`latches`/`pins` are shown separately as readback.
+
+- DS18B20 scratchpads are read by selecting each sensor through the
+  `selected` sysfs attribute and waiting for the next bridge cycle.  The
+  first refresh takes about 12 s for seven sensors; the result is cached for
+  30 s and the UI shows `refreshing…` until it is ready.
+- Mailbox and EEPROM hex dumps show a tooltip per byte (bit decoding for the
+  mailbox control/flag/status bytes, block/offset/ASCII for the EEPROM).  On
+  touch screens a tap pins the tooltip.

@@ -268,6 +268,104 @@ def ioctl_ds2413_write(value):
     finally:
         os.close(fd)
 
+# ---- DS18B20 scratchpads ----
+_DS_LOCK = threading.Lock()
+_DS = {"ts": 0.0, "scratch": {}, "refreshing": False}
+
+def crc8_ds18b20(data):
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc >> 1) ^ 0x8C) if (crc & 1) else (crc >> 1)
+    return crc & 0xFF
+
+def decode_scratchpad(sp):
+    if len(sp) != 9:
+        return None
+    config = sp[4]
+    return {
+        "temp_c": int.from_bytes(sp[0:2], "little", signed=True) / 16.0,
+        "th": sp[2] - 256 if sp[2] > 127 else sp[2],
+        "tl": sp[3] - 256 if sp[3] > 127 else sp[3],
+        "config": config,
+        "resolution": 9 + ((config >> 5) & 3),
+        "crc_ok": crc8_ds18b20(sp[:8]) == sp[8],
+        "raw": list(sp),
+    }
+
+def ds18b20_base():
+    m = read_map()
+    if m is None:
+        return []
+    roms = []
+    for slot in range(16):
+        off = 0x80 + 8 * slot
+        if off + 8 > len(m):
+            break
+        rom = m[off:off + 8]
+        if rom[0] == 0x28:
+            roms.append(rom)
+    sensors = []
+    cnt = min(m[4], 16, len(roms))
+    for i in range(cnt):
+        raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
+        sensors.append({
+            "index": i,
+            "rom": "%02x-%s" % (roms[i][0],
+                                "".join("%02x" % b for b in roms[i][1:])),
+            "temp_mc": None if raw == 0x8000 else (raw * 1000) // 16,
+            "status": m[0x30 + i] if 0x30 + i < len(m) else 0xFF,
+        })
+    return sensors
+
+def ds18b20_snapshot():
+    base = ds18b20_base()
+    with _DS_LOCK:
+        scratch = dict(_DS["scratch"])
+        refreshing = _DS["refreshing"]
+        ts = _DS["ts"]
+    for s in base:
+        s["scratch"] = scratch.get(s["rom"])
+    return {"sensors": base, "refreshing": refreshing, "ts": ts}
+
+def ds18b20_refresh_thread():
+    try:
+        result = {}
+        sel_path = os.path.join(BRIDGE, "selected")
+        for s in ds18b20_base():
+            try:
+                with open(sel_path, "w") as f:
+                    f.write(str(s["index"]))
+            except OSError:
+                break
+            sp = None
+            for _ in range(10):
+                time.sleep(0.5)
+                m = read_map()
+                if m is None or (m[0x61] & 0x0F) != s["index"]:
+                    continue
+                cand = m[0x70:0x79]
+                sp = cand
+                if cand != b"\xff" * 9 and crc8_ds18b20(cand[:8]) == cand[8]:
+                    break
+            result[s["rom"]] = decode_scratchpad(sp) if sp else None
+        with _DS_LOCK:
+            _DS["scratch"] = result
+            _DS["ts"] = time.time()
+    finally:
+        with _DS_LOCK:
+            _DS["refreshing"] = False
+
+def ds18b20_maybe_refresh(max_age=30.0):
+    with _DS_LOCK:
+        if _DS["refreshing"]:
+            return
+        if _DS["ts"] and (time.time() - _DS["ts"]) < max_age:
+            return
+        _DS["refreshing"] = True
+    threading.Thread(target=ds18b20_refresh_thread, daemon=True).start()
+
 # ---- status aggregator ----
 def status():
     m = read_map()
@@ -504,6 +602,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(503, {"error": "eeprom unavailable"}); return
             import hashlib
             self._json(200, {"data": list(b), "md5": hashlib.md5(b).hexdigest()}); return
+        if path == "/api/ds18b20":
+            ds18b20_maybe_refresh()
+            self._json(200, ds18b20_snapshot()); return
         if path == "/api/pio":
             raw, text = read_pio()
             latches, pins = decode_latches(raw)
@@ -621,6 +722,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             global LAST_PIO
             LAST_PIO = v
             _STATUS_CACHE = (0.0, None)
+            self._json(200, {"ok": True}); return
+        if path == "/api/ds18b20/refresh":
+            with _DS_LOCK:
+                _DS["ts"] = 0.0
+            ds18b20_maybe_refresh(0)
             self._json(200, {"ok": True}); return
         if path == "/api/eeprom/write":
             block = num("block", 0, 15)
