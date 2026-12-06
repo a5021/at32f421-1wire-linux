@@ -46,9 +46,20 @@ class Ds2431Req(ctypes.Structure):
 
 # ioctl numbers
 _IOC = lambda nr, size: (2 << 30) | (ord("W") << 8) | nr | (size << 16)  # not used
+_libc = ctypes.CDLL("libc.so.6", use_errno=True)
+_libc.ioctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p]
+_libc.ioctl.restype = ctypes.c_int
+
 def _ioc(direction, nr, size):
     # _IO / _IOW / _IOR / _IOWR with magic 'W'
     return (direction << 30) | (size << 16) | (ord("W") << 8) | nr
+
+def _ioctl(fd, request, arg):
+    # libc ioctl takes an unsigned long request; fcntl.ioctl limits it to int.
+    r = _libc.ioctl(fd, ctypes.c_ulong(request), arg)
+    if r < 0:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+    return r
 
 IOC_RAW_XFER = _ioc(3, 1, ctypes.sizeof(RawReq))          # _IOWR
 IOC_DS2431_READ = _ioc(3, 2, ctypes.sizeof(Ds2431Req))
@@ -135,12 +146,31 @@ def decode_latches(raw):
     pins = (raw & 1) | (((raw >> 2) & 1) << 1)
     return latches, pins
 
+def ioctl_ds2431_window(offset, length):
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        win = WinReq()
+        win.offset = offset
+        win.len = length
+        r = _ioctl(fd, IOC_DS2431_WINDOW, ctypes.addressof(win))
+        if r < 0:
+            raise OSError(-r, "ds2431 window ioctl failed")
+        return list(win.data[:length])
+    finally:
+        os.close(fd)
+
 def read_eeprom():
-    # Prefer FUSE cache file
-    for root, dirs, files in os.walk(FUSE + "/devices"):
-        if "eeprom" in files:
-            return read_file(os.path.join(root, "eeprom"))
-    return None
+    out = []
+    try:
+        for off in range(0, 128, 32):
+            out.extend(ioctl_ds2431_window(off, 32))
+        return bytes(out) if len(out) == 128 else None
+    except OSError:
+        # fall back to FUSE cache
+        for root, dirs, files in os.walk(FUSE + "/devices"):
+            if "eeprom" in files:
+                return read_file(os.path.join(root, "eeprom"))
+        return None
 
 def ioctl_raw(ctrl, tx, rx_len, pullup_ms):
     fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
@@ -152,7 +182,9 @@ def ioctl_raw(ctrl, tx, rx_len, pullup_ms):
         req.pullup_ms = pullup_ms
         for i, b in enumerate(tx):
             req.tx[i] = b
-        fcntl.ioctl(fd, IOC_RAW_XFER, req)
+        r = _ioctl(fd, IOC_RAW_XFER, ctypes.addressof(req))
+        if r < 0:
+            raise OSError(-r, "raw ioctl failed")
         return {
             "flags": req.flags,
             "status": req.status,
@@ -166,7 +198,9 @@ def ioctl_ds2431_read_block(block):
     try:
         req = Ds2431Req()
         req.block = block
-        fcntl.ioctl(fd, IOC_DS2431_READ, req)
+        r = _ioctl(fd, IOC_DS2431_READ, ctypes.addressof(req))
+        if r < 0:
+            raise OSError(-r, "ds2431 read ioctl failed")
         return list(req.data)
     finally:
         os.close(fd)
@@ -178,7 +212,9 @@ def ioctl_ds2431_write_block(block, data):
         req.block = block
         for i, b in enumerate(data):
             req.data[i] = b
-        fcntl.ioctl(fd, IOC_DS2431_WRITE, req)
+        r = _ioctl(fd, IOC_DS2431_WRITE, ctypes.addressof(req))
+        if r < 0:
+            raise OSError(-r, "ds2431 write ioctl failed")
         return True
     finally:
         os.close(fd)
@@ -186,8 +222,10 @@ def ioctl_ds2431_write_block(block, data):
 def ioctl_ds2413_read():
     fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
     try:
-        buf = bytearray(1)
-        fcntl.ioctl(fd, IOC_DS2413_READ, buf)
+        buf = (ctypes.c_uint8 * 1)()
+        r = _ioctl(fd, IOC_DS2413_READ, ctypes.addressof(buf))
+        if r < 0:
+            raise OSError(-r, "ds2413 read ioctl failed")
         return buf[0]
     finally:
         os.close(fd)
@@ -195,8 +233,10 @@ def ioctl_ds2413_read():
 def ioctl_ds2413_write(value):
     fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
     try:
-        buf = bytearray([value & 0xFF])
-        fcntl.ioctl(fd, IOC_DS2413_WRITE, buf)
+        buf = (ctypes.c_uint8 * 1)(value & 0xFF)
+        r = _ioctl(fd, IOC_DS2413_WRITE, ctypes.addressof(buf))
+        if r < 0:
+            raise OSError(-r, "ds2413 write ioctl failed")
         return True
     finally:
         os.close(fd)
@@ -466,14 +506,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             v = int(body.get("value"))
             if v < 0 or v > 3:
                 self._json(400, {"error": "pio 0..3"}); return
-            ioctl_ds2413_write(v)
+            try:
+                ioctl_ds2413_write(v)
+            except Exception as e:
+                self._json(500, {"error": str(e)}); return
             self._json(200, {"ok": True}); return
         if path == "/api/eeprom/write":
             block = int(body.get("block"))
             data = body.get("data", [])
             if block < 0 or block > 15 or len(data) != 8:
                 self._json(400, {"error": "block 0..15, 8 bytes"}); return
-            ioctl_ds2431_write_block(block, [int(x) & 0xFF for x in data])
+            try:
+                ioctl_ds2431_write_block(block, [int(x) & 0xFF for x in data])
+            except Exception as e:
+                self._json(500, {"error": str(e)}); return
             self._json(200, {"ok": True}); return
         if path == "/api/fault":
             code = int(body.get("code"))
@@ -487,7 +533,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             tx = [int(x) & 0xFF for x in body.get("tx", [])]
             rx_len = int(body.get("rx_len", 0))
             pullup = int(body.get("pullup_ms", 0))
-            r = ioctl_raw(ctrl, tx, rx_len, pullup)
+            try:
+                r = ioctl_raw(ctrl, tx, rx_len, pullup)
+            except Exception as e:
+                self._json(500, {"error": str(e)}); return
             self._json(200, r); return
         if path == "/api/services":
             action = body.get("action")
