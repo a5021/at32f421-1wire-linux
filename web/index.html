@@ -499,6 +499,45 @@ async function loadMailbox(){
   bindHexTips(document.getElementById('mbview'),mbDesc);
 }
 
+let curLatch=null;
+function highlightLatch(l){
+  document.querySelectorAll('.maptable tbody tr[data-latch]').forEach(tr=>{
+    tr.classList.toggle('current', (parseInt(tr.dataset.latch,10)&3)===(l&3));
+  });
+}
+function renderPioSwitches(l){
+  l=(l==null?0:l)&3; curLatch=l;
+  const a=document.getElementById('pioa'), b=document.getElementById('piob');
+  if(a)a.checked=!!(l&1);
+  if(b)b.checked=!!(l&2);
+  setText('pioa-state',(l&1)?'ON':'OFF');
+  setText('piob-state',(l&2)?'ON':'OFF');
+  setText('pio-cmd','PIOA='+((l&1)?'ON':'OFF')+'  PIOB='+((l&2)?'ON':'OFF'));
+  highlightLatch(l);
+}
+function initPioSwitches(){
+  if(curLatch!==null)return;
+  const a=document.getElementById('pioa'), b=document.getElementById('piob');
+  if(!a||!b)return;
+  renderPioSwitches((a.checked?1:0)|(b.checked?2:0));
+}
+function applyLatch(l){
+  if(curLatch===null)initPioSwitches();
+  const prev=curLatch&3;
+  l&=3;
+  if(l===prev){renderPioSwitches(l);return;}
+  renderPioSwitches(l);
+  post('/api/pio',{value:l}).then(r=>{if(!r||r.error)renderPioSwitches(prev);});
+}
+function selectLatch(v){if(v>=0&&v<=3)applyLatch(v);}
+function toggleLatch(bit,on){
+  if(curLatch===null)initPioSwitches();
+  let l=curLatch&3;
+  if(on)l|=(1<<bit); else l&=~(1<<bit);
+  applyLatch(l);
+}
+async function loadPio(){try{const p=await get('/api/pio');const el=document.getElementById('pio2');if(el)el.textContent=p.text||p.raw;if(document.getElementById('latches2'))setText('latches2',p.latches);if(document.getElementById('pins2'))setText('pins2',p.pins);}catch(e){const el=document.getElementById('pio2');if(el)el.textContent='ERR: '+e;}}
+
 function eeDesc(off,v){
   const ch=(v>=32&&v<127)?String.fromCharCode(v):'.';
   return 'EEPROM 0x'+off.toString(16).padStart(2,'0')+' = 0x'+v.toString(16).padStart(2,'0')+'<br>block '+(off>>3)+', byte '+(off&7)+", ASCII '"+ch+"'";

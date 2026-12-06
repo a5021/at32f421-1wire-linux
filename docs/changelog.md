@@ -2,6 +2,15 @@
 
 ## 2026-12-06
 
+### UI regression fix (0.10.26)
+- Restored the DS2413 helpers (`renderPioSwitches`, `initPioSwitches`,
+  `applyLatch`, `selectLatch`, `toggleLatch`, `loadPio`, `highlightLatch`)
+  that a previous edit removed by accident.  Without them the DS2413 tab
+  was dead and `renderStatus` threw before updating the header pills.
+- Added `tests/web/test_ui.py`: JS syntax parse, inline-handler and element
+  ID checks, critical-function checks, and a MiniRacer smoke run of
+  `renderStatus` / `renderDs18b20` / the DS2413 helpers.
+
 ### DS18B20 tab and byte tooltips
 - Web: new DS18B20 tab with ROM, temperature, status, TH/TL, config,
   resolution, CRC and the 9-byte scratchpad.  Scratchpads are read directly
