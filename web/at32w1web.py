@@ -362,7 +362,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for idx in candidates:
                 try:
                     with open(idx, "rb") as f:
-                        data = f.read()
+                        data = f.read().decode("utf-8")
+                    # Inject the current DS2413 values so the tab is never
+                    # blank even if JavaScript fails to run.
+                    try:
+                        pio_raw, pio_text = read_pio()
+                        latches, pins = decode_latches(pio_raw)
+                        import re
+                        data = re.sub(r'id="pio2">[^<]*</div>', 'id="pio2">%s</div>' % (pio_text or pio_raw), data)
+                        data = re.sub(r'id="latches2">[^<]*</div>', 'id="latches2">%s</div>' % (latches if latches is not None else "-"), data)
+                        data = re.sub(r'id="pins2">[^<]*</div>', 'id="pins2">%s</div>' % (pins if pins is not None else "-"), data)
+                    except Exception:
+                        pass
+                    data = data.encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
