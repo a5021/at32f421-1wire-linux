@@ -54,6 +54,15 @@ canvas{width:100%;height:160px;background:#0e141b;border:1px solid #1f2a36;borde
 small{color:#7a8fa3;display:block;margin-top:6px}
 .tooltip{position:fixed;background:#000;border:1px solid #444;padding:4px 6px;font-size:11px;border-radius:4px;pointer-events:none;display:none;z-index:50}
 table{font-size:12px}
+.maptable{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8px}
+.maptable th,.maptable td{padding:8px 6px;border-bottom:1px solid #1f2a36;text-align:center;font-variant-numeric:tabular-nums}
+.maptable th{color:#7a8fa3;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.4px;background:#0e141b}
+.maptable th:first-child,.maptable td:first-child{text-align:left;color:#9fb3c8}
+.maptable tbody tr:last-child td{border-bottom:none}
+.maptable tbody tr:hover{background:#0e141b}
+.maptable .on{color:#4ade80;font-weight:bold}
+.maptable .off{color:#5a6f85}
+.maptable td.raw{color:#7dd3fc;font-weight:bold}
 pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* tablet */
@@ -223,13 +232,17 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     <div class="row" style="margin-top:10px">
       <button onclick="loadPio()">Refresh</button>
     </div>
-    <h3 style="margin-top:10px">Latch ↔ raw byte mapping (bench)</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:12px">
-      <tr><th style="text-align:left">latches</th><th>raw byte</th><th>PIOB PIOA</th></tr>
-      <tr><td>0</td><td>0xf0</td><td>0 0</td></tr>
-      <tr><td>1</td><td>0xd2</td><td>0 1</td></tr>
-      <tr><td>2</td><td>0x78</td><td>1 0</td></tr>
-      <tr><td>3</td><td>0x5a</td><td>1 1</td></tr>
+    <h3 style="margin-top:12px">Latch ↔ raw byte mapping</h3>
+    <table class="maptable">
+      <thead>
+        <tr><th>latch</th><th>PIOA</th><th>PIOB</th><th>raw byte</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>0</td><td><span class="off">0</span></td><td><span class="off">0</span></td><td class="raw">0xf0</td></tr>
+        <tr><td>1</td><td><span class="on">1</span></td><td><span class="off">0</span></td><td class="raw">0xd2</td></tr>
+        <tr><td>2</td><td><span class="off">0</span></td><td><span class="on">1</span></td><td class="raw">0x78</td></tr>
+        <tr><td>3</td><td><span class="on">1</span></td><td><span class="on">1</span></td><td class="raw">0x5a</td></tr>
+      </tbody>
     </table>
     <small>The raw byte is sampled once per bridge cycle; latches/pins are decoded from it. After a write, wait ~2 s for the next sample.</small>
   </div>
