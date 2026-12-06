@@ -2,6 +2,29 @@
 
 ## 2026-12-06
 
+### Security and robustness pass
+- Web: optional token auth now works for the page, `fetch` and SSE via
+  `?token=` + `HttpOnly SameSite=Strict` cookie; `Origin` must match `Host`
+  for POSTs; wildcard CORS removed.  This closes the LAN CSRF path.
+- Web: malformed JSON/values return HTTP 400 instead of dropping the
+  connection; `/api/system` is cached for 10 s (was 3 `systemctl` forks per
+  second per client); the status snapshot is shared for 0.5 s; at most four
+  SSE clients with a write timeout; `/api/eeprom` reads through the FUSE
+  cache and writes through the FUSE file (invalidates its cache), cutting
+  raw I2C traffic; `paused` now comes from FUSE/the map.
+- Web: dead code removed, `map_crc_ok` renamed to `map_present`.
+- Systemd: the web unit `Wants=` the bridge instead of `Requires=`, so a
+  module reload or FUSE restart no longer leaves the console stopped.
+- Kernel: `MODULE_VERSION`; the I2C settle delay is a `settle_us` module
+  parameter; `at32_rtc_sync` invalidates the map cache after writing.
+- Firmware `v0.8.3`: unknown `REG_CMD` values now report `0x81`; the RTC
+  backup write verifies `DT1`/`DT4`; `REG_DEVICES` is clamped to the 16-ROM
+  table.
+- Docs: `docs/web.md` (API/auth/security), sysfs attribute table, DS2413
+  latch encoding; `check-protocol.py` default firmware path fixed.
+- Tests: hardware-free `tests/web/test_api.py` (ABI, decoding, auth,
+  validation, Origin) and a CI job for it.
+
 ### Web console (v0.10.0)
 - `web/at32w1web.py`: zero-dependency Python daemon (stdlib only) serving a
   live dashboard and control panel on port 8080, with Server-Sent Events.

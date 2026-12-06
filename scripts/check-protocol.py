@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_FW = ROOT.parent / "at32f421-1wire" / "src" / "manager.h"
+DEFAULT_FW = ROOT.parent / "at32f421-1wire-raw" / "src" / "manager.h"
+if not DEFAULT_FW.exists():
+    DEFAULT_FW = ROOT.parent / "at32f421-1wire" / "src" / "manager.h"
 DEFAULT_DRV = ROOT / "protocol" / "at32f421_regs.h"
 
 DEFINE = re.compile(r"^\s*#define\s+(\w+)\s+(0x[0-9A-Fa-f]+|\d+)[uUlL]*\s*")

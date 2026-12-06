@@ -45,3 +45,10 @@ jobs:
           else
             echo "firmware checkout unavailable; skipping cross-check"
           fi
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Web daemon tests
+        run: python3 -m unittest discover -s tests/web -v

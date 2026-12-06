@@ -1,7 +1,7 @@
 [Unit]
 Description=AT32F421 1-Wire web console
 After=at32f421-w1.service 1wirefs.service
-Requires=at32f421-w1.service
+Wants=at32f421-w1.service
 
 [Service]
 Type=simple

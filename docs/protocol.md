@@ -119,3 +119,19 @@ The map-based driver leaves the autonomous manager running.  DS2431 block
 reads and DS2413 output use a short raw-mailbox transaction in the manager's
 service window; no pause or reset is needed.  The DS2431 write uses
 `REG_CMD=9` and the manager's own state machine.
+
+## DS2413 latch encoding (bench)
+
+On the current bench the sampled PIO byte maps to the two latch bits as
+follows (also shown in the web console):
+
+| latches | PIOB | PIOA | raw byte |
+|---:|---:|---:|---|
+| 0 | 0 | 0 | `0xf0` |
+| 1 | 0 | 1 | `0xd2` |
+| 2 | 1 | 0 | `0x78` |
+| 3 | 1 | 1 | `0x5a` |
+
+Writing uses the standard `0x5A` PIO Access Write with
+`data = (latches & 3) | 0xFC` and its complement; the device acknowledges
+with `0xAA`.

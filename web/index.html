@@ -393,8 +393,6 @@ function renderStatus(s){
   const tg=document.getElementById('temps');
   tg.innerHTML=s.temps.map(t=>'<div class="temp"><div class="id">'+esc(t.id)+'</div><div class="val '+(t.mc===null?'bad':'good')+'">'+fmtTemp(t.mc)+'</div></div>').join('');
   pushChart(s.temps);
-  // header overlay
-  fetch('/api/system').then(r=>r.json()).then(sys=>{const m=(sys.overlay||'').match(/user_overlays=([^\s\n]+)/);setText('overlay','overlay: '+(m?m[1]:'?'));}).catch(()=>{});
 }
 
 let mapData=null;
@@ -471,7 +469,7 @@ async function writeEeprom(){const blk=+document.getElementById('eblk').value;co
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
 async function loadEvents(){try{const e=await get('/api/events');const el=document.getElementById('events');if(el)el.textContent=JSON.stringify(e,null,2);}catch(err){const el=document.getElementById('events');if(el)el.textContent='ERR: '+err;}}
 async function loadDmesg(){const d=await get('/api/dmesg');setText('dmesg',d.text);}
-async function loadSystem(){const s=await get('/api/system');document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
+async function loadSystem(){const s=await get('/api/system');setText('overlay','overlay: '+(s.overlay_name||'?'));document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});setText('rawresult',JSON.stringify(r,null,2));}
 function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');

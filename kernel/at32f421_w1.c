@@ -53,6 +53,11 @@ module_param(map_cache_ms, uint, 0644);
 MODULE_PARM_DESC(map_cache_ms,
 		 "bridge map cache lifetime in milliseconds (0 = always read)");
 
+static unsigned int settle_us = 5;
+module_param(settle_us, uint, 0644);
+MODULE_PARM_DESC(settle_us,
+		 "delay between the register pointer write and the read, us");
+
 static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 {
 	int ret;
@@ -68,7 +73,7 @@ static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 		/* Give the bridge a moment to finish the STOP handling before
 		 * the new START; this removes the rare BUSERR seen when many
 		 * readers run at 400 kHz. */
-		usleep_range(5, 10);
+		usleep_range(settle_us, settle_us + 5);
 		ret = i2c_master_recv(d->client, buf, len);
 	}
 	mutex_unlock(&d->io_lock);
@@ -804,8 +809,10 @@ static void at32_rtc_sync(struct at32f421 *d)
 	raw[1] = (u8)((now >> 8) & 0xFFu);
 	raw[2] = (u8)((now >> 16) & 0xFFu);
 	raw[3] = (u8)((now >> 24) & 0xFFu);
-	if (!at32_write_retry(d, REG_RTC_UNIX, raw, sizeof(raw)))
+	if (!at32_write_retry(d, REG_RTC_UNIX, raw, sizeof(raw))) {
+		at32_map_invalidate(d);
 		dev_info(&d->client->dev, "bridge RTC synced to %u\n", now);
+	}
 }
 
 static int at32_probe(struct i2c_client *client)
@@ -930,4 +937,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
+MODULE_VERSION("0.10.21");
 MODULE_LICENSE("GPL");

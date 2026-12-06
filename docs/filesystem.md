@@ -66,3 +66,28 @@ hexdump -C /run/1wire/devices/2d-*/eeprom
 echo 1 > /run/1wire/bridge/rescan
 echo 400 > /run/1wire/bridge/speed
 ```
+
+## Kernel sysfs attributes
+
+`/sys/bus/i2c/devices/<bus>-0042/`:
+
+| Attribute | Access | Meaning |
+|---|---|---|
+| `version` | ro | bridge register-map version |
+| `devices` | ro | `devices=N ds18b20=M` |
+| `temps` | ro | up to 16 temperature lines (`tempN=milli°C` / `invalid`) |
+| `health` | ro | `health=0xNN err_bus=N` |
+| `speed` | rw | 100 or 400 |
+| `rtc` | rw | Unix seconds |
+| `pio` | ro | DS2413 raw PIO byte, or `invalid` if the marker is stale |
+| `raw` | ro | full 256-byte map (binary) |
+| `mailbox` | ro | 64-byte bank-1 raw mailbox (binary) |
+| `rescan` | wo | request a new ROM search |
+| `reset` | wo | reset the bridge |
+| `clear` | wo | clear counters/health |
+| `fault` | wo | inject fault code 1..10 |
+
+The map is cached for 100 ms (`map_cache_ms` module parameter); use
+`map_cache_ms=0` to read it on every access.  Register access is serialised
+with the raw-mailbox path, so sysfs and `/dev/at32f421_raw` can be used
+concurrently.

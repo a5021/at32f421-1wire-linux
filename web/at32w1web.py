@@ -6,11 +6,11 @@ import fcntl
 import http.server
 import json
 import os
-import socketserver
-import struct
+import re
+import socket
 import threading
 import time
-from http import HTTPStatus
+import urllib.parse
 
 SYSFS_I2C = "/sys/bus/i2c/devices"
 FUSE = "/run/1wire"
@@ -45,7 +45,6 @@ class Ds2431Req(ctypes.Structure):
     ]
 
 # ioctl numbers
-_IOC = lambda nr, size: (2 << 30) | (ord("W") << 8) | nr | (size << 16)  # not used
 _libc = ctypes.CDLL("libc.so.6", use_errno=True)
 _libc.ioctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p]
 _libc.ioctl.restype = ctypes.c_int
@@ -95,6 +94,15 @@ BRIDGE, BUS, ADDR = bridge_path()
 # Last commanded DS2413 latch value (0..3).  Used for the switch state so a
 # lagging periodic sample cannot make the toggles flicker.
 LAST_PIO = None
+
+# Shared short-lived caches.  Several SSE clients poll at 1 Hz; serving them
+# from one snapshot avoids re-reading the same sysfs files N times.
+_STATUS_CACHE = (0.0, None)
+_STATUS_LOCK = threading.Lock()
+_SYS_CACHE = (0.0, None)
+_SYS_LOCK = threading.Lock()
+_STREAM_SEM = threading.Semaphore(4)
+_EEPROM_PATH = None
 
 def read_map():
     p = os.path.join(BRIDGE, "raw")
@@ -163,18 +171,48 @@ def ioctl_ds2431_window(offset, length):
     finally:
         os.close(fd)
 
+def eeprom_fuse_path():
+    global _EEPROM_PATH
+    if _EEPROM_PATH and os.path.exists(_EEPROM_PATH):
+        return _EEPROM_PATH
+    for root, dirs, files in os.walk(FUSE + "/devices"):
+        if "eeprom" in files:
+            _EEPROM_PATH = os.path.join(root, "eeprom")
+            return _EEPROM_PATH
+    return None
+
 def read_eeprom():
+    # Prefer the FUSE cache: it is shared with dense.py and avoids four raw
+    # ioctls on every /api/eeprom call.
+    p = eeprom_fuse_path()
+    if p:
+        b = read_file(p)
+        if b is not None and len(b) == 128:
+            return b
     out = []
     try:
         for off in range(0, 128, 32):
             out.extend(ioctl_ds2431_window(off, 32))
         return bytes(out) if len(out) == 128 else None
     except OSError:
-        # fall back to FUSE cache
-        for root, dirs, files in os.walk(FUSE + "/devices"):
-            if "eeprom" in files:
-                return read_file(os.path.join(root, "eeprom"))
         return None
+
+def write_eeprom(block, data):
+    # Writing through FUSE invalidates its cache; fall back to the ioctl if
+    # the filesystem is not mounted.
+    p = eeprom_fuse_path()
+    if p:
+        try:
+            fd = os.open(p, os.O_WRONLY)
+            try:
+                n = os.pwrite(fd, bytes(data), block * 8)
+            finally:
+                os.close(fd)
+            if n == 8:
+                return
+        except OSError:
+            pass
+    ioctl_ds2431_write_block(block, data)
 
 def ioctl_raw(ctrl, tx, rx_len, pullup_ms):
     fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
@@ -256,7 +294,11 @@ def status():
     rtc = read_text(os.path.join(BRIDGE, "rtc"))
     version = read_text(os.path.join(BRIDGE, "version"))
     devices = read_text(os.path.join(BRIDGE, "devices"))
-    paused = read_text(os.path.join(BRIDGE, "paused"))
+    paused = read_text(os.path.join(FUSE, "bridge", "paused"))
+    if paused is None:
+        paused = read_text(os.path.join(BRIDGE, "paused"))
+    if paused is None and m is not None:
+        paused = "1" if (m[0x65] & 0x80) else "0"
     try:
         host_now = int(time.time())
     except Exception:
@@ -291,9 +333,62 @@ def status():
         "latches": latches,
         "pins": pins,
         "temps": temps,
-        "map_crc_ok": (m is not None),
-        "mailbox_crc": None,
+        "map_present": (m is not None),
     }
+
+def status_cached():
+    global _STATUS_CACHE
+    now = time.time()
+    with _STATUS_LOCK:
+        ts, cached = _STATUS_CACHE
+        if cached is not None and (now - ts) < 0.5:
+            return cached
+    data = status()
+    with _STATUS_LOCK:
+        _STATUS_CACHE = (time.time(), data)
+    return data
+
+def system_info():
+    global _SYS_CACHE
+    now = time.time()
+    with _SYS_LOCK:
+        ts, cached = _SYS_CACHE
+        if cached is not None and (now - ts) < 10.0:
+            return cached
+    import platform
+    import subprocess
+    def svc(name):
+        try:
+            r = subprocess.run(["systemctl", "is-active", name],
+                               capture_output=True, text=True, timeout=5)
+            return r.stdout.strip()
+        except Exception:
+            return "unknown"
+    try:
+        fu = subprocess.run(["systemctl", "--failed", "--no-legend"],
+                            capture_output=True, text=True, timeout=5)
+        failed = len([l for l in fu.stdout.splitlines() if l.strip()])
+    except Exception:
+        failed = 0
+    cf = read_file("/sys/bus/i2c/devices/i2c-%d/of_node/clock-frequency" % BUS)
+    overlay = read_text("/boot/armbianEnv.txt")
+    m = re.search(r"user_overlays=([^\s\n]+)", overlay or "")
+    data = {
+        "hostname": socket.gethostname(),
+        "kernel": platform.release(),
+        "uptime": read_text("/proc/uptime"),
+        "overlay": overlay,
+        "overlay_name": m.group(1) if m else None,
+        "clock_frequency": list(cf) if cf else None,
+        "services": {
+            "at32f421-w1": svc("at32f421-w1.service"),
+            "1wirefs": svc("1wirefs.service"),
+        },
+        "failed_units": failed,
+    }
+    with _SYS_LOCK:
+        _SYS_CACHE = (time.time(), data)
+    return data
 
 HEALTH_BITS = [
     (0x01, "BUSERR"),
@@ -331,26 +426,51 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self._maybe_token_cookie()
         self.end_headers()
         self.wfile.write(data)
+
+    def _maybe_token_cookie(self):
+        token = os.environ.get("AT32WEB_TOKEN", "")
+        if not token:
+            return
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if q.get("token", [""])[0] == token:
+            self.send_header("Set-Cookie",
+                             "at32web_token=%s; Path=/; HttpOnly; "
+                             "SameSite=Strict; Max-Age=31536000" % token)
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj))
 
     def do_OPTIONS(self):
+        # No CORS: the UI is same-origin and cross-origin writes are refused.
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type,Authorization")
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def _auth(self):
         token = os.environ.get("AT32WEB_TOKEN", "")
         if not token:
             return True
-        h = self.headers.get("Authorization", "")
-        return h == "Bearer " + token
+        if self.headers.get("Authorization", "") == "Bearer " + token:
+            return True
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if q.get("token", [""])[0] == token:
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "at32web_token" and v == token:
+                return True
+        return False
+
+    def _origin_ok(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host", "")
+        return origin in ("http://" + host, "https://" + host)
 
     def do_GET(self):
         if not self._auth():
@@ -401,7 +521,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.send_header("Pragma", "no-cache")
                     self.send_header("Expires", "0")
                     self.send_header("Content-Length", str(len(data)))
-                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self._maybe_token_cookie()
                     self.end_headers()
                     self.wfile.write(data)
                     return
@@ -410,7 +530,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(404, "index.html missing", "text/plain")
             return
         if path == "/api/status":
-            self._json(200, status()); return
+            self._json(200, status_cached()); return
         if path == "/api/map":
             m = read_map()
             if m is None:
@@ -456,32 +576,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "error": m[0x05],
             }); return
         if path == "/api/system":
-            import socket, platform, subprocess
-            bus = int(os.environ.get("AT32WEB_BUS", "3"))
-            def svc(name):
-                try:
-                    r = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, timeout=5)
-                    return r.stdout.strip()
-                except Exception:
-                    return "unknown"
-            try:
-                fu = subprocess.run(["systemctl", "--failed", "--no-legend"], capture_output=True, text=True, timeout=5)
-                failed = len([l for l in fu.stdout.splitlines() if l.strip()])
-            except Exception:
-                failed = 0
-            cf = read_file("/sys/bus/i2c/devices/i2c-%d/of_node/clock-frequency" % bus)
-            self._json(200, {
-                "hostname": socket.gethostname(),
-                "kernel": platform.release(),
-                "uptime": read_text("/proc/uptime"),
-                "overlay": read_text("/boot/armbianEnv.txt"),
-                "clock_frequency": list(cf) if cf else None,
-                "services": {
-                    "at32f421-w1": svc("at32f421-w1.service"),
-                    "1wirefs": svc("1wirefs.service"),
-                },
-                "failed_units": failed,
-            }); return
+            self._json(200, system_info()); return
         if path == "/api/dmesg":
             try:
                 import subprocess
@@ -491,43 +586,67 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(500, {"error": str(e)}); return
             return
         if path == "/api/stream":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
+            if not _STREAM_SEM.acquire(blocking=False):
+                self._json(503, {"error": "too many streams"}); return
             try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self._maybe_token_cookie()
+                self.end_headers()
+                self.connection.settimeout(5.0)
                 while True:
-                    payload = json.dumps(status())
+                    payload = json.dumps(status_cached())
                     self.wfile.write(("data: " + payload + "\n\n").encode())
                     self.wfile.flush()
                     time.sleep(1.0)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, socket.timeout, OSError):
                 pass
+            finally:
+                _STREAM_SEM.release()
             return
         self._send(404, '{"error":"not found"}')
 
     def do_POST(self):
         if not self._auth():
             self._send(401, '{"error":"unauthorized"}'); return
+        if not self._origin_ok():
+            self._send(403, '{"error":"cross-origin write refused"}'); return
         path = self.path.split("?")[0]
         try:
             n = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(n)) if n else {}
-        except Exception:
-            self._json(400, {"error": "bad json"}); return
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            self._post(path, body)
+        except (ValueError, TypeError, KeyError) as exc:
+            self._json(400, {"error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            self._json(500, {"error": str(exc)})
+
+    def _post(self, path, body):
+        global _STATUS_CACHE
+
+        def num(key, lo, hi, default=None):
+            if key not in body:
+                if default is not None:
+                    return default
+                raise ValueError("missing " + key)
+            v = int(body[key])
+            if v < lo or v > hi:
+                raise ValueError("%s out of range %d..%d" % (key, lo, hi))
+            return v
 
         if path == "/api/speed":
-            v = int(body.get("value"))
+            v = num("value", 100, 400)
             if v not in (100, 400):
-                self._json(400, {"error": "speed must be 100 or 400"}); return
-            speed = "1" if v == 400 else "0"
+                raise ValueError("speed must be 100 or 400")
             with open(os.path.join(BRIDGE, "speed"), "w") as f:
-                f.write(speed)
+                f.write("1" if v == 400 else "0")
             self._json(200, {"ok": True, "speed": v}); return
         if path == "/api/rtc":
-            v = int(body.get("value"))
+            v = num("value", 0, 0xFFFFFFFF)
             with open(os.path.join(BRIDGE, "rtc"), "w") as f:
                 f.write(str(v))
             self._json(200, {"ok": True}); return
@@ -544,42 +663,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f.write("1")
             self._json(200, {"ok": True}); return
         if path == "/api/pio":
-            v = int(body.get("value"))
-            if v < 0 or v > 3:
-                self._json(400, {"error": "pio 0..3"}); return
-            try:
-                ioctl_ds2413_write(v)
-            except Exception as e:
-                self._json(500, {"error": str(e)}); return
+            v = num("value", 0, 3)
+            ioctl_ds2413_write(v)
             global LAST_PIO
             LAST_PIO = v
+            _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/eeprom/write":
-            block = int(body.get("block"))
+            block = num("block", 0, 15)
             data = body.get("data", [])
-            if block < 0 or block > 15 or len(data) != 8:
-                self._json(400, {"error": "block 0..15, 8 bytes"}); return
-            try:
-                ioctl_ds2431_write_block(block, [int(x) & 0xFF for x in data])
-            except Exception as e:
-                self._json(500, {"error": str(e)}); return
+            if not isinstance(data, list) or len(data) != 8:
+                raise ValueError("data must be a list of 8 bytes")
+            write_eeprom(block, [int(x) & 0xFF for x in data])
+            _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/fault":
-            code = int(body.get("code"))
-            if code < 1 or code > 10:
-                self._json(400, {"error": "code 1..10"}); return
+            code = num("code", 1, 10)
             with open(os.path.join(BRIDGE, "fault"), "w") as f:
                 f.write(str(code))
+            _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/raw":
-            ctrl = int(body.get("ctrl", 0))
-            tx = [int(x) & 0xFF for x in body.get("tx", [])]
-            rx_len = int(body.get("rx_len", 0))
-            pullup = int(body.get("pullup_ms", 0))
-            try:
-                r = ioctl_raw(ctrl, tx, rx_len, pullup)
-            except Exception as e:
-                self._json(500, {"error": str(e)}); return
+            ctrl = num("ctrl", 0, 255, 0)
+            rx_len = num("rx_len", 0, 32, 0)
+            pullup = num("pullup_ms", 0, 10000, 0)
+            tx = body.get("tx", [])
+            if not isinstance(tx, list) or len(tx) > 20:
+                raise ValueError("tx must be a list of at most 20 bytes")
+            r = ioctl_raw(ctrl, [int(x) & 0xFF for x in tx], rx_len, pullup)
             self._json(200, r); return
         if path == "/api/services":
             action = body.get("action")
@@ -591,12 +702,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif action == "reboot":
                 subprocess.run(["reboot"], timeout=10)
             else:
-                self._json(400, {"error": "unknown action"}); return
+                raise ValueError("unknown action")
             self._json(200, {"ok": True}); return
         self._json(404, {"error": "not found"})
-
-    def do_GET_services(self):
-        pass
 
 
 def main():
