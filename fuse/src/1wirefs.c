@@ -292,6 +292,25 @@ static int raw_ds2413_write(uint8_t value)
 	return 0;
 }
 
+static int ds2413_raw(uint8_t *value)
+{
+	char path[160];
+	char text[32];
+	int n;
+
+	if (bridge_sysfs_present()) {
+		snprintf(path, sizeof(path), "%s/%d-%04x/pio", SYSFS_I2C,
+			 g_opt.bus, g_opt.addr);
+		n = read_file_bin(path, (uint8_t *)text, sizeof(text) - 1, 0);
+		if (n > 0) {
+			text[n] = '\0';
+			*value = (uint8_t)strtoul(text, NULL, 0);
+			return 0;
+		}
+	}
+	return raw_ds2413_read(value);
+}
+
 /* ------------------------------------------------------------------ */
 /* Path resolution                                                     */
 /* ------------------------------------------------------------------ */
@@ -417,6 +436,10 @@ static int resolve(const char *path, struct resolved *r)
 					snprintf(r->syspath, sizeof(r->syspath),
 						 "%s/%d-%04x/pio", SYSFS_I2C,
 						 g_opt.bus, g_opt.addr);
+				r->size = 64;
+				return 0;
+			}
+			if (!strcmp(file, "latches") || !strcmp(file, "pins")) {
 				r->size = 64;
 				return 0;
 			}
@@ -664,6 +687,8 @@ static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 			filler(buf, "eeprom", NULL, 0, 0);
 		} else if (r.family == AT32_FAMILY_DS2413) {
 			filler(buf, "state", NULL, 0, 0);
+			filler(buf, "latches", NULL, 0, 0);
+			filler(buf, "pins", NULL, 0, 0);
 			filler(buf, "output", NULL, 0, 0);
 		}
 		break;
@@ -704,6 +729,23 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 		return ret;
 	if (r.kind != NODE_FILE)
 		return -EISDIR;
+
+	if (r.family == AT32_FAMILY_DS2413 &&
+	    (!strcmp(r.name, "latches") || !strcmp(r.name, "pins"))) {
+		uint8_t raw;
+		char text[16];
+		unsigned latches, pins, value;
+
+		if (ds2413_raw(&raw))
+			return -EIO;
+		/* The bench status byte carries the latch bits at 1 and 3 and
+		 * the pin bits at 0 and 2. */
+		latches = ((raw >> 1) & 1u) | (((raw >> 3) & 1u) << 1);
+		pins = (raw & 1u) | (((raw >> 2) & 1u) << 1);
+		value = !strcmp(r.name, "latches") ? latches : pins;
+		snprintf(text, sizeof(text), "%u\n", value);
+		return copy_out(text, strlen(text), buf, size, off);
+	}
 
 	if (raw_ensure() == 0) {
 		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {

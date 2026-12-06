@@ -136,7 +136,7 @@ hexdump -C /run/1wire/bridge/raw
   devices/
     28-<rom>/  id family temperature
     2d-<rom>/  id family eeprom       # 128 bytes, cached
-    3a-<rom>/  id family state output
+    3a-<rom>/  id family state latches pins output
 ```
 
 - `temperature` is in milli-degrees Celsius.  Reads share a 200 ms map cache,
@@ -144,7 +144,8 @@ hexdump -C /run/1wire/bridge/raw
 - `eeprom` is the 128-byte DS2431, addressed in 8-byte blocks.  Reads are
   cached after the first full fetch (about 1.7 s); writes go through the
   firmware manager and the first write after boot can take several seconds.
-- `state` is the DS2413 PIO byte sampled once per bridge cycle.
+- `state` is the raw DS2413 PIO byte sampled once per bridge cycle.
+- `latches` and `pins` are the decoded 0..3 latch and pin values.
 - `output` writes a 0..3 latch value.
 - `bridge/version`, `devices`, `health` and `paused` are status files.
 - `bridge/raw` is the full 256-byte register map, read-only.
@@ -177,7 +178,8 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
   The driver reads registers with separate write and read transfers because
   the RK3x combined mode corrupts the last data bits at this speed.
 - The DS2413 `state` file reports the raw hardware byte; on the bench the
-  latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.
+  latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.  `latches` and
+  `pins` decode that byte into normal 0..3 values.
 - The bridge tracks up to 16 devices.
 
 ## Related repository

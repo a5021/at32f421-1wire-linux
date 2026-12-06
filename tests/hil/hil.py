@@ -640,10 +640,14 @@ def suite_fuse(s):
             break
     state = None
     output = None
+    latches = None
+    pins = None
     for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
         if "state" in files:
             state = os.path.join(root, "state")
             output = os.path.join(root, "output")
+            latches = os.path.join(root, "latches")
+            pins = os.path.join(root, "pins")
             break
 
     def f30():
@@ -727,6 +731,36 @@ def suite_fuse(s):
                 return False, "%s: %s" % (name, exc)
         return out["version"] == str(D["AT32_MAP_VERSION"]), str(out)
     s.run("F34", "bridge files", f34)
+
+    def f35():
+        if not all((state, output, latches, pins)):
+            return False, "no DS2413 files"
+        raw = int(read_file(state).strip(), 0)
+        orig = ((raw >> 1) & 1) | (((raw >> 3) & 1) << 1)
+        try:
+            seen = {}
+            for v in range(4):
+                with open(output, "w") as fh:
+                    fh.write(str(v))
+                lat = pin = -1
+                for _ in range(10):
+                    time.sleep(0.3)
+                    lat = int(read_file(latches).strip())
+                    pin = int(read_file(pins).strip())
+                    if lat == v:
+                        break
+                if lat != v or pin > 3:
+                    return False, "v=%d latches=%d pins=%d" % (v, lat, pin)
+                seen[v] = lat
+        finally:
+            with open(output, "w") as fh:
+                fh.write(str(orig))
+            for _ in range(10):
+                time.sleep(0.3)
+                if int(read_file(latches).strip()) == orig:
+                    break
+        return True, "latches=%s restored=%d" % (seen, orig)
+    s.run("F35", "DS2413 latches/pins", f35)
 
 
 # ---------------------------------------------------------------- lifecycle

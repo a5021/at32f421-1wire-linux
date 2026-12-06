@@ -25,7 +25,9 @@
     3a-<rom>/
       id
       family
-      state        DS2413 PIO state (text, hex)
+      state        DS2413 PIO raw byte (text, hex)
+      latches      decoded PIO latch (0..3)
+      pins         decoded PIO pin state (0..3)
       output       DS2413 PIO latch (write 0..3)
 ```
 

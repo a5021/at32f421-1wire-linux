@@ -1,0 +1,55 @@
+{
+  "when": "2026-12-06T09:31:46",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "fuse",
+      "results": [
+        {
+          "id": "F30",
+          "name": "EEPROM cold/warm + stable",
+          "ok": true,
+          "detail": "len=128 cold=1277ms warm=2ms",
+          "ms": 3396
+        },
+        {
+          "id": "F31",
+          "name": "EEPROM write/restore",
+          "ok": true,
+          "detail": "write=5aa5112233445566 restore=0000000000000000",
+          "ms": 4505
+        },
+        {
+          "id": "F32",
+          "name": "state latency/stable",
+          "ok": true,
+          "detail": "b'0x5a' avg=4ms",
+          "ms": 40
+        },
+        {
+          "id": "F33",
+          "name": "8 concurrent readers",
+          "ok": true,
+          "detail": "errors=0",
+          "ms": 683
+        },
+        {
+          "id": "F34",
+          "name": "bridge files",
+          "ok": true,
+          "detail": "{'version': '8', 'devices': 'devices=9 ds18b20=7', 'health': 'health=0x90 err_bus=0', 'speed': '400'}",
+          "ms": 45
+        },
+        {
+          "id": "F35",
+          "name": "DS2413 latches/pins",
+          "ok": true,
+          "detail": "latches={0: 0, 1: 1, 2: 2, 3: 3} restored=3",
+          "ms": 6482
+        }
+      ]
+    }
+  ],
+  "total": 6,
+  "failed": 0
+}
