@@ -2,6 +2,19 @@
 
 ## 2026-12-06
 
+### Driver lifetime fix
+- Fixed a use-after-free/oops when the i2c client was unbound (or the module
+  removed) while `1wirefs` had an in-flight raw ioctl.  The misc device now
+  uses a kref, a `dead` flag and an active-ioctl drain: `remove()` marks the
+  device dead, deregisters it, waits for in-flight ioctls and releases the
+  client data only afterwards.  Kernel 0.10.23.
+- HIL `L03` now unbinds the client before `rmmod`, so the module is actually
+  reloaded (previously `rmmod` failed silently because the i2c client held a
+  reference).
+- `1wirefs` reopens `/dev/at32f421_raw` on `ENODEV`/`ENXIO`, so EEPROM and
+  DS2413 access recover after a driver rebind instead of hanging on a stale
+  file descriptor.
+
 ### Security and robustness pass
 - Web: no authentication by design (bench tool); `Origin` must match `Host`
   for POSTs and wildcard CORS is gone, which closes the LAN CSRF path.

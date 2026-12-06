@@ -802,6 +802,10 @@ def suite_lifecycle(s):
 
     def l03():
         stop_fuse()
+        # Unbind first: the i2c client holds a reference, so a bare rmmod
+        # would fail and silently leave the old module loaded.
+        sh("echo %s > %s/unbind" % (CLIENT, DRIVER), timeout=15)
+        time.sleep(0.3)
         sh(["rmmod", "at32f421_w1"], timeout=30)
         time.sleep(0.5)
         sh(["systemctl", "restart", "at32f421-w1.service"], timeout=30)
@@ -809,7 +813,7 @@ def suite_lifecycle(s):
         if not wait_file(SYSFS + "/version", 10):
             return False, "client did not bind"
         start_fuse()
-        return healthy(), "rmmod/modprobe"
+        return healthy(), "unbind/rmmod/modprobe"
     s.run("L03", "module reload", l03)
 
     def l04():

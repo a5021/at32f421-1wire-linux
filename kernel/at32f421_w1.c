@@ -16,6 +16,7 @@
 #include <linux/i2c.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
+#include <linux/kref.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -33,6 +34,10 @@
 #define FAULT_UNLOCK_KEY        0xA5u
 
 struct at32f421 {
+	struct kref ref;
+	atomic_t active;
+	wait_queue_head_t drain;
+	bool dead;
 	struct i2c_client *client;
 	struct mutex lock;
 	/* Serialises the pointer-write + read pair.  The Rockchip i2c driver
@@ -343,10 +348,9 @@ static int at32_cmd_wait(struct at32f421 *d, unsigned int timeout_ms)
 	}
 }
 
-static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
+			  unsigned long arg)
 {
-	struct at32f421 *d = container_of(file->private_data, struct at32f421,
-					  misc);
 	struct at32_ds2431_req req;
 	u8 val;
 	int ret;
@@ -449,8 +453,57 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	}
 }
 
+static void at32_free(struct kref *ref)
+{
+	struct at32f421 *d = container_of(ref, struct at32f421, ref);
+
+	kfree(d);
+}
+
+/* Single bridge instance.  misc_open() calls ->open() before it stores the
+ * miscdevice in file->private_data, so ->open() uses this global. */
+static struct at32f421 *g_at32;
+
+static int at32_open(struct inode *inode, struct file *file)
+{
+	struct at32f421 *d = READ_ONCE(g_at32);
+
+	if (!d || READ_ONCE(d->dead))
+		return -ENODEV;
+	kref_get(&d->ref);
+	return 0;
+}
+
+static int at32_release(struct inode *inode, struct file *file)
+{
+	struct miscdevice *misc = file->private_data;
+	struct at32f421 *d = container_of(misc, struct at32f421, misc);
+
+	kref_put(&d->ref, at32_free);
+	return 0;
+}
+
+/* Keep the device alive for the duration of an ioctl and let remove() drain
+ * in-flight calls before the i2c client goes away. */
+static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct miscdevice *misc = file->private_data;
+	struct at32f421 *d = container_of(misc, struct at32f421, misc);
+	long ret;
+
+	if (READ_ONCE(d->dead))
+		return -ENODEV;
+	atomic_inc(&d->active);
+	ret = at32_ioctl_do(d, cmd, arg);
+	if (atomic_dec_and_test(&d->active))
+		wake_up_all(&d->drain);
+	return ret;
+}
+
 static const struct file_operations at32_fops = {
 	.owner = THIS_MODULE,
+	.open = at32_open,
+	.release = at32_release,
 	.unlocked_ioctl = at32_ioctl,
 	.compat_ioctl = at32_ioctl,
 	.llseek = noop_llseek,
@@ -825,9 +878,12 @@ static int at32_probe(struct i2c_client *client)
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
 		return -EOPNOTSUPP;
 
-	d = devm_kzalloc(&client->dev, sizeof(*d), GFP_KERNEL);
+	d = kzalloc(sizeof(*d), GFP_KERNEL);
 	if (!d)
 		return -ENOMEM;
+	kref_init(&d->ref);
+	atomic_set(&d->active, 0);
+	init_waitqueue_head(&d->drain);
 
 	d->client = client;
 	mutex_init(&d->lock);
@@ -837,18 +893,19 @@ static int at32_probe(struct i2c_client *client)
 	ret = at32_read_retry(d, 0, hdr, sizeof(hdr));
 	if (ret) {
 		dev_err(&client->dev, "bridge header read failed: %d\n", ret);
-		return ret;
+		goto err_free;
 	}
 	if (hdr[0] != 0x5Au || hdr[1] < AT32_MAP_VERSION) {
 		dev_err(&client->dev, "not an AT32F421 bridge (magic=0x%02x version=%u)\n",
 			hdr[0], hdr[1]);
-		return -ENODEV;
+		ret = -ENODEV;
+		goto err_free;
 	}
 
 	ret = at32_read_map(d);
 	if (ret) {
 		dev_err(&client->dev, "bridge map read failed: %d\n", ret);
-		return ret;
+		goto err_free;
 	}
 	at32_rtc_sync(d);
 
@@ -860,7 +917,7 @@ static int at32_probe(struct i2c_client *client)
 	ret = sysfs_create_bin_file(&client->dev.kobj, &d->raw_attr);
 	if (ret) {
 		dev_err(&client->dev, "sysfs raw attr failed: %d\n", ret);
-		return ret;
+		goto err_free;
 	}
 
 	sysfs_bin_attr_init(&d->mailbox_attr);
@@ -890,6 +947,7 @@ static int at32_probe(struct i2c_client *client)
 		goto err_remove_group;
 	}
 
+	WRITE_ONCE(g_at32, d);
 	dev_info(&client->dev, "AT32F421 bridge ready (map v%u, %u devices)\n",
 		 d->map[REG_VERSION], d->map[REG_DEVICES]);
 	return 0;
@@ -900,6 +958,8 @@ err_remove_mailbox:
 	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 err_remove_bin:
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
+err_free:
+	kref_put(&d->ref, at32_free);
 	return ret;
 }
 
@@ -907,10 +967,21 @@ static void at32_remove(struct i2c_client *client)
 {
 	struct at32f421 *d = i2c_get_clientdata(client);
 
+	if (!d)
+		return;
+	WRITE_ONCE(d->dead, true);
+	WRITE_ONCE(g_at32, NULL);
 	misc_deregister(&d->misc);
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
 	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
+	i2c_set_clientdata(client, NULL);
+	/* Let ioctls that started before the device was marked dead finish
+	 * before the i2c client is torn down. */
+	if (!wait_event_timeout(d->drain, atomic_read(&d->active) == 0,
+				msecs_to_jiffies(30000)))
+		dev_warn(&client->dev, "in-flight ioctl drain timed out\n");
+	kref_put(&d->ref, at32_free);
 }
 
 static const struct i2c_device_id at32_id[] = {
@@ -938,5 +1009,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.22");
+MODULE_VERSION("0.10.23");
 MODULE_LICENSE("GPL");

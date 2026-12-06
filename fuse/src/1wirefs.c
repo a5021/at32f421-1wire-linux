@@ -283,6 +283,14 @@ static bool bridge_sysfs_present(void)
 /* Raw-device helpers (DS2431 / DS2413)                                */
 /* ------------------------------------------------------------------ */
 
+static int raw_open_locked(void)
+{
+	if (g_raw_fd >= 0)
+		close(g_raw_fd);
+	g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	return (g_raw_fd >= 0) ? 0 : -ENODEV;
+}
+
 static int raw_ensure(void)
 {
 	int ret;
@@ -295,17 +303,44 @@ static int raw_ensure(void)
 	return ret;
 }
 
+/* One ioctl, reopening the device once if the driver was rebound. */
+static int raw_call(unsigned long request, void *arg)
+{
+	int ret;
+	int err = 0;
+
+	pthread_mutex_lock(&g_fd_lock);
+	if (g_raw_fd < 0)
+		g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	if (g_raw_fd < 0) {
+		err = errno;
+		ret = -1;
+		goto out;
+	}
+	ret = ioctl(g_raw_fd, request, arg);
+	if (ret < 0 && (errno == ENODEV || errno == ENXIO)) {
+		(void)raw_open_locked();
+		if (g_raw_fd >= 0)
+			ret = ioctl(g_raw_fd, request, arg);
+	}
+	if (ret < 0)
+		err = errno;
+out:
+	pthread_mutex_unlock(&g_fd_lock);
+	return ret < 0 ? -err : 0;
+}
+
 static int raw_ds2431_window(uint8_t offset, uint8_t len, uint8_t *data)
 {
 	struct at32_ds2431_window win;
+	int ret;
 
-	if (raw_ensure())
-		return -ENODEV;
 	memset(&win, 0, sizeof(win));
 	win.offset = offset;
 	win.len = len;
-	if (ioctl(g_raw_fd, AT32_IOC_DS2431_WINDOW, &win) < 0)
-		return -errno;
+	ret = raw_call(AT32_IOC_DS2431_WINDOW, &win);
+	if (ret)
+		return ret;
 	memcpy(data, win.data, len);
 	return 0;
 }
@@ -341,32 +376,20 @@ static int raw_ds2431_write(uint8_t block, const uint8_t data[8])
 {
 	struct at32_ds2431_req req;
 
-	if (raw_ensure())
-		return -ENODEV;
 	memset(&req, 0, sizeof(req));
 	req.block = block;
 	memcpy(req.data, data, 8);
-	if (ioctl(g_raw_fd, AT32_IOC_DS2431_WRITE, &req) < 0)
-		return -errno;
-	return 0;
+	return raw_call(AT32_IOC_DS2431_WRITE, &req);
 }
 
 static int raw_ds2413_read(uint8_t *value)
 {
-	if (raw_ensure())
-		return -ENODEV;
-	if (ioctl(g_raw_fd, AT32_IOC_DS2413_READ, value) < 0)
-		return -errno;
-	return 0;
+	return raw_call(AT32_IOC_DS2413_READ, value);
 }
 
 static int raw_ds2413_write(uint8_t value)
 {
-	if (raw_ensure())
-		return -ENODEV;
-	if (ioctl(g_raw_fd, AT32_IOC_DS2413_WRITE, &value) < 0)
-		return -errno;
-	return 0;
+	return raw_call(AT32_IOC_DS2413_WRITE, &value);
 }
 
 static int ds2413_raw(uint8_t *value)
