@@ -83,7 +83,8 @@ gh workflow run hil.yml -f minutes=10 -f threads=12
 - `fuse`: EEPROM cold/warm read and cache stability, write/restore, state
   latency, 8 concurrent readers, bridge files and decoded DS2413 latches/pins.
 - `lifecycle`: restart `at32f421-w1`, SIGKILL/restart `1wirefs`,
-  `rmmod/modprobe`, restart FUSE and RTC sync at probe.
+  `rmmod/modprobe`, restart FUSE, RTC sync at probe and RTC survival across
+  a bridge reset.
 - `fault`: `REG_FAULT` codes 1, 3, 4, 5, 8, 9, 10 and recovery.
 - `soak`: 20-minute mixed load; errors, p50/p95/p99/max latency, FUSE RSS,
   new dmesg errors, failed units.

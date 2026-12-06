@@ -1,0 +1,327 @@
+{
+  "when": "2026-12-06T10:57:10",
+  "host": "rock-3a",
+  "suites": [
+    {
+      "name": "driver",
+      "results": [
+        {
+          "id": "V20",
+          "name": "sysfs version/devices",
+          "ok": true,
+          "detail": "version=8 devices=9 ds18b20=7",
+          "ms": 7
+        },
+        {
+          "id": "V21",
+          "name": "7 DS18B20 temperatures",
+          "ok": true,
+          "detail": "7 temps [27687, 27750, 27687, 27750, 27312, 27500, 27687]",
+          "ms": 10
+        },
+        {
+          "id": "V22",
+          "name": "DS2431 windows stable",
+          "ok": true,
+          "detail": "md5 0db035207013638c76c04769f5deb0aa",
+          "ms": 2971
+        },
+        {
+          "id": "V23",
+          "name": "DS2413 state",
+          "ok": true,
+          "detail": "0x5a latches=3",
+          "ms": 169
+        },
+        {
+          "id": "V24",
+          "name": "DS2413 output 0..3",
+          "ok": true,
+          "detail": "seen={0: '0xf0', 1: '0xd2', 2: '0x78', 3: '0x5a'} restored=0x5a",
+          "ms": 8120
+        },
+        {
+          "id": "V25",
+          "name": "sysfs pio",
+          "ok": true,
+          "detail": "0x5a",
+          "ms": 1
+        },
+        {
+          "id": "V26",
+          "name": "bridge reset recovery",
+          "ok": true,
+          "detail": "version=8 speed=400",
+          "ms": 4330
+        },
+        {
+          "id": "V27",
+          "name": "RTC read/write",
+          "ok": true,
+          "detail": "1796554532 -> 1796554534",
+          "ms": 1311
+        },
+        {
+          "id": "V28",
+          "name": "raw mailbox reset",
+          "ok": true,
+          "detail": "flags=0x0a status=0",
+          "ms": 598
+        },
+        {
+          "id": "V29",
+          "name": "DS2431 write/restore",
+          "ok": true,
+          "detail": "write=5aa5112233445566 restore=0000000000000000",
+          "ms": 11772
+        }
+      ]
+    },
+    {
+      "name": "fuse",
+      "results": [
+        {
+          "id": "F30",
+          "name": "EEPROM cold/warm + stable",
+          "ok": true,
+          "detail": "len=128 cold=1878ms warm=2ms",
+          "ms": 4115
+        },
+        {
+          "id": "F31",
+          "name": "EEPROM write/restore",
+          "ok": true,
+          "detail": "write=5aa5112233445566 restore=0000000000000000",
+          "ms": 4505
+        },
+        {
+          "id": "F32",
+          "name": "state latency/stable",
+          "ok": true,
+          "detail": "b'0x5a' avg=4ms",
+          "ms": 40
+        },
+        {
+          "id": "F33",
+          "name": "8 concurrent readers",
+          "ok": true,
+          "detail": "errors=0",
+          "ms": 653
+        },
+        {
+          "id": "F34",
+          "name": "bridge files",
+          "ok": true,
+          "detail": "{'version': '8', 'devices': 'devices=9 ds18b20=7', 'health': 'health=0x90 err_bus=0', 'speed': '400'}",
+          "ms": 3
+        },
+        {
+          "id": "F35",
+          "name": "DS2413 latches/pins",
+          "ok": true,
+          "detail": "latches={0: 0, 1: 1, 2: 2, 3: 3} restored=3",
+          "ms": 6578
+        }
+      ]
+    },
+    {
+      "name": "direct",
+      "results": [
+        {
+          "id": "D01",
+          "name": "probe/magic",
+          "ok": true,
+          "detail": "0x5a",
+          "ms": 0
+        },
+        {
+          "id": "D02",
+          "name": "version",
+          "ok": true,
+          "detail": "8",
+          "ms": 0
+        },
+        {
+          "id": "D03",
+          "name": "map 256 + crc + rom crc",
+          "ok": true,
+          "detail": "",
+          "ms": 10
+        },
+        {
+          "id": "D04",
+          "name": "pointer increment",
+          "ok": true,
+          "detail": "bb01bc01 vs bb01bc01",
+          "ms": 10
+        },
+        {
+          "id": "D05",
+          "name": "pointer wrap",
+          "ok": true,
+          "detail": "ff5a",
+          "ms": 10
+        },
+        {
+          "id": "D06",
+          "name": "read-only write ignored",
+          "ok": true,
+          "detail": "before=8 after=8",
+          "ms": 301
+        },
+        {
+          "id": "D07",
+          "name": "invalid speed rejected",
+          "ok": true,
+          "detail": "speed=1",
+          "ms": 0
+        },
+        {
+          "id": "D08",
+          "name": "unknown command survival",
+          "ok": true,
+          "detail": "",
+          "ms": 510
+        },
+        {
+          "id": "D09",
+          "name": "command while busy",
+          "ok": true,
+          "detail": "",
+          "ms": 3077
+        },
+        {
+          "id": "D10",
+          "name": "torn snapshot check",
+          "ok": true,
+          "detail": "64 snapshots",
+          "ms": 4119
+        },
+        {
+          "id": "D11",
+          "name": "cycle advances",
+          "ok": true,
+          "detail": "3 -> 5",
+          "ms": 3502
+        },
+        {
+          "id": "D12",
+          "name": "health readable",
+          "ok": true,
+          "detail": "health=0x10 err_bus=0",
+          "ms": 23
+        },
+        {
+          "id": "D13",
+          "name": "speed=400 register path",
+          "ok": true,
+          "detail": "speed=1 map ok",
+          "ms": 526
+        }
+      ]
+    },
+    {
+      "name": "fault",
+      "results": [
+        {
+          "id": "X01",
+          "name": "fault bit flip",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        },
+        {
+          "id": "X03",
+          "name": "fault skip byte",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        },
+        {
+          "id": "X04",
+          "name": "fault extra frame",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2025
+        },
+        {
+          "id": "X05",
+          "name": "fault drop frame",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        },
+        {
+          "id": "X08",
+          "name": "fault stall",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        },
+        {
+          "id": "X09",
+          "name": "fault abort",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        },
+        {
+          "id": "X10",
+          "name": "fault manager stall",
+          "ok": true,
+          "detail": "recovered",
+          "ms": 2024
+        }
+      ]
+    },
+    {
+      "name": "lifecycle",
+      "results": [
+        {
+          "id": "L01",
+          "name": "restart at32f421-w1",
+          "ok": true,
+          "detail": "service restart",
+          "ms": 1137
+        },
+        {
+          "id": "L02",
+          "name": "SIGKILL 1wirefs -> restart",
+          "ok": true,
+          "detail": "systemd restarted 1wirefs",
+          "ms": 2316
+        },
+        {
+          "id": "L03",
+          "name": "module reload",
+          "ok": true,
+          "detail": "rmmod/modprobe",
+          "ms": 1877
+        },
+        {
+          "id": "L04",
+          "name": "FUSE restart",
+          "ok": true,
+          "detail": "FUSE restart",
+          "ms": 240
+        },
+        {
+          "id": "L05",
+          "name": "RTC sync at probe",
+          "ok": true,
+          "detail": "rtc=1796554626 now=1796554626",
+          "ms": 816
+        },
+        {
+          "id": "L06",
+          "name": "RTC survives bridge reset",
+          "ok": true,
+          "detail": "set=1796554596 read=1796554600",
+          "ms": 4521
+        }
+      ]
+    }
+  ],
+  "total": 42,
+  "failed": 0
+}

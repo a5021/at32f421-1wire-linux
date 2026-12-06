@@ -97,6 +97,14 @@ echo at32f421_w1 0x42 | sudo tee /sys/bus/i2c/devices/i2c-3/new_device
 sudo 1wirefs --bus 3 --addr 0x42 --mount /run/1wire --foreground --allow-other
 ```
 
+The driver caches the validated 256-byte map for 100 ms to avoid re-reading
+it for every sysfs file.  Change or disable the cache with the `map_cache_ms`
+module parameter (0 = always read the bridge):
+
+```sh
+sudo modprobe at32f421_w1 map_cache_ms=0
+```
+
 ## Usage
 
 Kernel sysfs:
@@ -190,7 +198,7 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 
 Hardware, firmware and bench tools live in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
-This driver targets firmware `v0.8.1` (register map `0x08`).
+This driver targets firmware `v0.8.2` (register map `0x08`).
 
 ## License
 

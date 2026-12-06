@@ -10,6 +10,7 @@
 
 #define FUSE_USE_VERSION 31
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -60,7 +61,13 @@ struct at32_map {
 static struct at32_map g_map;
 static int g_i2c_fd = -1;
 static int g_raw_fd = -1;
+/* g_lock serialises fallback i2c writes; g_map_lock protects the map cache,
+ * g_eeprom_lock the DS2431 cache, g_fd_lock the lazy raw-fd open.  FUSE runs
+ * several worker threads, so every shared pointer/array needs one of these. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_eeprom_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_fd_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* The DS2431 is 128 bytes and each raw block costs one bridge cycle.  Read it
  * once and serve the whole file from memory; invalidate on a successful
@@ -118,14 +125,36 @@ static int copy_out(const char *text, size_t len, char *buf, size_t size,
 
 static int i2c_read_reg(uint8_t reg, uint8_t *buf, int len)
 {
-	struct i2c_msg msgs[2] = {
-		{ .addr = (uint16_t)g_opt.addr, .flags = 0, .len = 1, .buf = &reg },
-		{ .addr = (uint16_t)g_opt.addr, .flags = I2C_M_RD, .len = (uint16_t)len, .buf = buf },
-	};
-	struct i2c_rdwr_ioctl_data data = { .msgs = msgs, .nmsgs = 2 };
+	struct i2c_msg msg;
+	struct i2c_rdwr_ioctl_data data;
 
 	if (g_i2c_fd < 0)
 		return -ENODEV;
+	if (len <= 0 || len > 256)
+		return -EINVAL;
+
+	/* Pointer write and read as two separate transfers: the Rockchip
+	 * controller's combined write/read mode corrupts the last bits at
+	 * 400 kHz, so mirror the kernel driver's split. */
+	msg = (struct i2c_msg) {
+		.addr = (uint16_t)g_opt.addr,
+		.flags = 0,
+		.len = 1,
+		.buf = &reg,
+	};
+	data = (struct i2c_rdwr_ioctl_data) { .msgs = &msg, .nmsgs = 1 };
+	if (ioctl(g_i2c_fd, I2C_RDWR, &data) < 0)
+		return -errno;
+
+	usleep(10);
+
+	msg = (struct i2c_msg) {
+		.addr = (uint16_t)g_opt.addr,
+		.flags = I2C_M_RD,
+		.len = (uint16_t)len,
+		.buf = buf,
+	};
+	data = (struct i2c_rdwr_ioctl_data) { .msgs = &msg, .nmsgs = 1 };
 	if (ioctl(g_i2c_fd, I2C_RDWR, &data) < 0)
 		return -errno;
 	return 0;
@@ -154,7 +183,7 @@ static int i2c_write_reg(uint8_t reg, const uint8_t *buf, int len)
 	return 0;
 }
 
-static bool map_refresh(void)
+static bool map_refresh_locked(void)
 {
 	uint8_t map[AT32_MAP_SIZE];
 	uint16_t crc;
@@ -188,7 +217,7 @@ static bool map_refresh(void)
 static struct timespec g_map_ts;
 static bool g_map_ts_valid;
 
-static bool map_refresh_cached(void)
+static bool map_refresh_cached_locked(void)
 {
 	struct timespec now;
 	long ms;
@@ -200,7 +229,7 @@ static bool map_refresh_cached(void)
 		if (ms >= 0 && ms < MAP_CACHE_MS)
 			return true;
 	}
-	if (!map_refresh()) {
+	if (!map_refresh_locked()) {
 		g_map.valid = false;
 		g_map_ts_valid = false;
 		return false;
@@ -208,6 +237,36 @@ static bool map_refresh_cached(void)
 	clock_gettime(CLOCK_MONOTONIC, &g_map_ts);
 	g_map_ts_valid = true;
 	return true;
+}
+
+static bool map_refresh(void)
+{
+	bool ok;
+
+	pthread_mutex_lock(&g_map_lock);
+	ok = map_refresh_locked();
+	pthread_mutex_unlock(&g_map_lock);
+	return ok;
+}
+
+/* Consistent full copy of the cached map for callers that need to walk it. */
+static bool map_snapshot(uint8_t *out)
+{
+	bool ok;
+
+	pthread_mutex_lock(&g_map_lock);
+	ok = map_refresh_cached_locked();
+	if (ok)
+		memcpy(out, g_map.data, AT32_MAP_SIZE);
+	pthread_mutex_unlock(&g_map_lock);
+	return ok;
+}
+
+static void map_invalidate_cache(void)
+{
+	pthread_mutex_lock(&g_map_lock);
+	g_map_ts_valid = false;
+	pthread_mutex_unlock(&g_map_lock);
 }
 
 static bool bridge_sysfs_present(void)
@@ -226,9 +285,14 @@ static bool bridge_sysfs_present(void)
 
 static int raw_ensure(void)
 {
+	int ret;
+
+	pthread_mutex_lock(&g_fd_lock);
 	if (g_raw_fd < 0)
 		g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
-	return (g_raw_fd >= 0) ? 0 : -ENODEV;
+	ret = (g_raw_fd >= 0) ? 0 : -ENODEV;
+	pthread_mutex_unlock(&g_fd_lock);
+	return ret;
 }
 
 static int raw_ds2431_window(uint8_t offset, uint8_t len, uint8_t *data)
@@ -246,7 +310,8 @@ static int raw_ds2431_window(uint8_t offset, uint8_t len, uint8_t *data)
 	return 0;
 }
 
-static int raw_ds2431_fill(void)
+/* Caller holds g_eeprom_lock. */
+static int raw_ds2431_fill_locked(void)
 {
 	if (g_eeprom_valid)
 		return 0;
@@ -258,6 +323,18 @@ static int raw_ds2431_fill(void)
 	}
 	g_eeprom_valid = true;
 	return 0;
+}
+
+static int raw_ds2431_read(uint8_t off, uint8_t *buf, size_t size)
+{
+	int ret;
+
+	pthread_mutex_lock(&g_eeprom_lock);
+	ret = raw_ds2431_fill_locked();
+	if (!ret)
+		memcpy(buf, &g_eeprom[off], size);
+	pthread_mutex_unlock(&g_eeprom_lock);
+	return ret;
 }
 
 static int raw_ds2431_write(uint8_t block, const uint8_t data[8])
@@ -303,8 +380,18 @@ static int ds2413_raw(uint8_t *value)
 			 g_opt.bus, g_opt.addr);
 		n = read_file_bin(path, (uint8_t *)text, sizeof(text) - 1, 0);
 		if (n > 0) {
+			char *end;
+			unsigned long parsed;
+
 			text[n] = '\0';
-			*value = (uint8_t)strtoul(text, NULL, 0);
+			errno = 0;
+			parsed = strtoul(text, &end, 0);
+			/* pio_show returns "0xNN\n" or "invalid\n"; do not turn
+			 * the error marker into latch value 0. */
+			if (errno || end == text ||
+			    (*end != '\0' && !isspace((unsigned char)*end)))
+				return -EIO;
+			*value = (uint8_t)parsed;
 			return 0;
 		}
 	}
@@ -358,6 +445,8 @@ static int resolve(const char *path, struct resolved *r)
 		return 0;
 	}
 
+	if (strlen(path) >= sizeof(tmp))
+		return -ENAMETOOLONG;
 	strncpy(tmp, path, sizeof(tmp) - 1);
 	tmp[sizeof(tmp) - 1] = '\0';
 	p = strtok_r(tmp, "/", &save);
@@ -464,37 +553,39 @@ static int fallback_bridge_file(const char *name, char *buf, size_t size,
 				off_t off)
 {
 	char text[128];
+	uint8_t map[AT32_MAP_SIZE];
 
 	/* The raw file is a debug view and must be fresh; the small text files
 	 * can share the short map cache. */
 	if (!strcmp(name, "raw")) {
-		if (!map_refresh())
+		if (!map_refresh() || !map_snapshot(map))
 			return -EIO;
-	} else if (!map_refresh_cached()) {
+	} else if (!map_snapshot(map)) {
 		return -EIO;
 	}
 
 	if (!strcmp(name, "version"))
-		snprintf(text, sizeof(text), "%u\n", g_map.data[REG_VERSION]);
+		snprintf(text, sizeof(text), "%u\n", map[REG_VERSION]);
 	else if (!strcmp(name, "devices"))
 		snprintf(text, sizeof(text), "devices=%u ds18b20=%u\n",
-			 g_map.data[REG_DEVICES], g_map.data[REG_DS18B20]);
+			 map[REG_DEVICES], map[REG_DS18B20]);
 	else if (!strcmp(name, "paused"))
 		snprintf(text, sizeof(text), "%u\n",
-			 (g_map.data[REG_MGR] & 0x80) ? 1u : 0u);
+			 (map[REG_MGR] & 0x80) ? 1u : 0u);
 	else if (!strcmp(name, "health"))
 		snprintf(text, sizeof(text), "health=0x%02x err_bus=%u\n",
-			 g_map.data[REG_HEALTH], g_map.data[REG_ERR_BUS]);
+			 map[REG_HEALTH], map[REG_ERR_BUS]);
 	else if (!strcmp(name, "speed"))
 		snprintf(text, sizeof(text), "%u\n",
-			 g_map.data[REG_SPEED] ? 400 : 100);
+			 map[REG_SPEED] ? 400 : 100);
 	else if (!strcmp(name, "rtc"))
 		snprintf(text, sizeof(text), "%u\n",
-			 (unsigned)(g_map.data[0x53] | (g_map.data[0x54] << 8) |
-				    (g_map.data[0x55] << 16) |
-				    ((unsigned)g_map.data[0x56] << 24)));
+			 (unsigned)(map[REG_RTC_UNIX] |
+				    (map[REG_RTC_UNIX + 1u] << 8) |
+				    (map[REG_RTC_UNIX + 2u] << 16) |
+				    ((unsigned)map[REG_RTC_UNIX + 3u] << 24)));
 	else if (!strcmp(name, "raw"))
-		return copy_out((const char *)g_map.data, AT32_MAP_SIZE, buf, size, off);
+		return copy_out((const char *)map, AT32_MAP_SIZE, buf, size, off);
 	else
 		return -ENOENT;
 
@@ -505,18 +596,19 @@ static int fallback_device_file(const char *id, uint8_t family,
 				const char *file, char *buf, size_t size, off_t off)
 {
 	char text[128];
+	uint8_t map[AT32_MAP_SIZE];
 	uint32_t index = 0;
 	uint8_t devices;
 
-	if (!map_refresh_cached())
+	if (!map_snapshot(map))
 		return -EIO;
-	devices = g_map.data[REG_DEVICES];
+	devices = map[REG_DEVICES];
 	if (devices > MAX_DEVICES)
 		devices = MAX_DEVICES;
 
 	for (uint32_t i = 0; i < devices; i++) {
 		char rom[32];
-		const uint8_t *r = &g_map.data[REG_ROMS + 8u * i];
+		const uint8_t *r = &map[REG_ROMS + 8u * i];
 
 		snprintf(rom, sizeof(rom), "%02x-%02x%02x%02x%02x%02x%02x%02x",
 			 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
@@ -536,17 +628,17 @@ static int fallback_device_file(const char *id, uint8_t family,
 		int16_t raw;
 
 		for (uint32_t i = 0; i < index; i++) {
-			if (g_map.data[REG_ROMS + 8u * i] == AT32_FAMILY_DS18B20)
+			if (map[REG_ROMS + 8u * i] == AT32_FAMILY_DS18B20)
 				ds++;
 		}
-		raw = (int16_t)(g_map.data[REG_TEMP + 2u * ds] |
-				(g_map.data[REG_TEMP + 2u * ds + 1u] << 8));
+		raw = (int16_t)(map[REG_TEMP + 2u * ds] |
+				(map[REG_TEMP + 2u * ds + 1u] << 8));
 		if (raw == (int16_t)0x8000)
 			snprintf(text, sizeof(text), "invalid\n");
 		else
 			snprintf(text, sizeof(text), "%d\n", (int)(raw * 1000 / 16));
 	} else if (family == AT32_FAMILY_DS2431 && !strcmp(file, "eeprom")) {
-		return copy_out((const char *)&g_map.data[REG_EEPROM], 8, buf, size, off);
+		return copy_out((const char *)&map[REG_EEPROM], 8, buf, size, off);
 	} else if (family == AT32_FAMILY_DS2413 && !strcmp(file, "state")) {
 		uint8_t value;
 
@@ -606,6 +698,7 @@ static int list_devices(fuse_fill_dir_t filler, void *buf)
 	char dir[256];
 	DIR *d;
 	struct dirent *de;
+	uint8_t map[AT32_MAP_SIZE];
 
 	/* Prefer the kernel w1 tree; fall back to the bridge ROM table. */
 	d = opendir(SYSFS_W1);
@@ -623,14 +716,14 @@ static int list_devices(fuse_fill_dir_t filler, void *buf)
 			return 0;
 	}
 
-	if (!map_refresh_cached())
+	if (!map_snapshot(map))
 		return -EIO;
-	uint8_t devices = g_map.data[REG_DEVICES];
+	uint8_t devices = map[REG_DEVICES];
 
 	if (devices > MAX_DEVICES)
 		devices = MAX_DEVICES;
 	for (uint32_t i = 0; i < devices; i++) {
-		const uint8_t *r = &g_map.data[REG_ROMS + 8u * i];
+		const uint8_t *r = &map[REG_ROMS + 8u * i];
 		char name[32];
 
 		if (r[0] == 0xFF)
@@ -751,14 +844,13 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
 			int ret2;
 
-			if (off >= (off_t)sizeof(g_eeprom))
+			if (off >= 128)
 				return 0;
-			ret2 = raw_ds2431_fill();
+			if (size > 128u - (size_t)off)
+				size = 128u - (size_t)off;
+			ret2 = raw_ds2431_read((uint8_t)off, (uint8_t *)buf, size);
 			if (ret2)
 				return ret2;
-			if (size > sizeof(g_eeprom) - (size_t)off)
-				size = sizeof(g_eeprom) - (size_t)off;
-			memcpy(buf, &g_eeprom[off], size);
 			return (int)size;
 		}
 	}
@@ -766,6 +858,11 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 	if (r.syspath[0]) {
 		int n = read_file_bin(r.syspath, (uint8_t *)buf, size, off);
 
+		/* The PIO marker can go stale after a generic raw transfer;
+		 * fall back to the raw ioctl instead of reporting it. */
+		if (n > 0 && r.family == AT32_FAMILY_DS2413 &&
+		    !strcmp(r.name, "state") && !memcmp(buf, "invalid", 7))
+			n = -ENOENT;
 		if (n >= 0 || n != -ENOENT)
 			return n;
 		/* No w1 slave (kernel w1 master not bound): use the map view. */
@@ -816,14 +913,17 @@ static int fs_write(const char *path, const char *buf, size_t size, off_t off,
 		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
 			uint8_t data[8];
 
-			if ((off & 7) || size != 8)
+			if ((off & 7) || size != 8 || off < 0 || off >= 128)
 				return -EINVAL;
 			memcpy(data, buf, 8);
+			pthread_mutex_lock(&g_eeprom_lock);
 			ret = raw_ds2431_write((uint8_t)(off / 8), data);
-			if (ret)
-				return ret;
-			g_eeprom_valid = false;
-			return 8;
+			if (!ret)
+				g_eeprom_valid = false;
+			pthread_mutex_unlock(&g_eeprom_lock);
+			if (!ret)
+				map_invalidate_cache();
+			return ret ? ret : 8;
 		}
 		if (r.family == AT32_FAMILY_DS2413 && !strcmp(r.name, "output")) {
 			char text[32];
@@ -885,11 +985,13 @@ static int fs_write(const char *path, const char *buf, size_t size, off_t off,
 		raw[1] = (value >> 8) & 0xFF;
 		raw[2] = (value >> 16) & 0xFF;
 		raw[3] = (value >> 24) & 0xFF;
-		ret = i2c_write_reg(0x53, raw, 4);
+		ret = i2c_write_reg(REG_RTC_UNIX, raw, 4);
 	} else {
 		ret = -EACCES;
 	}
 	pthread_mutex_unlock(&g_lock);
+	if (!ret)
+		map_invalidate_cache();
 
 	return ret ? ret : (int)size;
 }
@@ -911,6 +1013,19 @@ static void usage(const char *prog)
 	fprintf(stderr,
 		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--allow-other] [--foreground] [--debug]\n",
 		prog);
+}
+
+static bool parse_int_arg(const char *s, long min, long max, int *out)
+{
+	char *end;
+	long v;
+
+	errno = 0;
+	v = strtol(s, &end, 0);
+	if (errno || end == s || *end != '\0' || v < min || v > max)
+		return false;
+	*out = (int)v;
+	return true;
 }
 
 int main(int argc, char **argv)
@@ -936,10 +1051,16 @@ int main(int argc, char **argv)
 	while ((c = getopt_long(argc, argv, "b:a:m:ofdh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'b':
-			g_opt.bus = atoi(optarg);
+			if (!parse_int_arg(optarg, 0, 255, &g_opt.bus)) {
+				fprintf(stderr, "invalid --bus: %s\n", optarg);
+				return 1;
+			}
 			break;
 		case 'a':
-			g_opt.addr = (int)strtol(optarg, NULL, 0);
+			if (!parse_int_arg(optarg, 0, 0x7f, &g_opt.addr)) {
+				fprintf(stderr, "invalid --addr: %s\n", optarg);
+				return 1;
+			}
 			break;
 		case 'm':
 			strncpy(mount, optarg, sizeof(mount) - 1);

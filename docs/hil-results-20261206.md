@@ -221,3 +221,29 @@ four latch values and restores the original; `L05` verifies the RTC sync
 after an i2c client rebind).  The bridge-reset test (`V26`) saves and
 restores the bridge speed, so a 400 kHz run stays at 400 kHz for every
 suite and afterwards.
+
+## Audit hardening (v0.9.4 / firmware v0.8.2)
+
+Kernel and FUSE changes were validated on the bench at 400 kHz:
+
+- full HIL suite: **42/42** (new `L06` included) after the kernel/FUSE
+  hardening and again after firmware v0.8.2;
+- 2-minute dense soak: 0 errors, `health=0x00 err_bus=0`, final 100 map
+  reads 0 failures (the new 100 ms kernel map cache reduced map p50 from
+  ~47 ms to ~15 ms and removed the BUSERR latches seen before);
+- `state` reads now retry a corrupted PIO marker and fall back to the raw
+  ioctl, so a single bus glitch no longer surfaces as `invalid`;
+- `dense.py` records the EEPROM baseline at start instead of comparing
+  against a value from another bench session;
+- final 10-minute soak (12 threads, 400 kHz): **325,137 operations, 0
+  errors**, `health=0x00 err_bus=0` for the whole run, final 100 map reads
+  0 failures, no new dmesg errors, 0 failed units.  Unlike the previous
+  build, no controller BUSERR was latched at all.  Map p50 14.6 ms (was
+  47.7 ms), EEPROM p50 14.9 ms, state p50 31.1 ms.  The 12-thread synthetic
+  load keeps the client CPUs busy, so temp p50 is ~111 ms; idle reads are
+  ~0.4 ms per temperature file.
+- RTC backup verified across a bridge system reset: the bridge kept the host
+  time (`rtc` advanced normally) instead of re-initialising to 2000-01-01.
+
+The new lifecycle check `L06` sets a known RTC value, resets the bridge and
+verifies the time survives.

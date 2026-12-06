@@ -2,6 +2,26 @@
 
 ## 2026-12-06
 
+### Audit hardening
+- Kernel: every bank-0 register path that overlaps the bank-1 mailbox (RTC,
+  `REG_CMD` writes, `at32_cmd_wait`) now takes `d->lock`, so a concurrent raw
+  transaction can no longer switch banks underneath it.
+- Kernel: sysfs snapshots are copied under `d->lock`; `raw`, `temps`,
+  `health`, `devices` and `version` can no longer tear across two refreshes.
+- Kernel: 100 ms map cache (`map_cache_ms`, 0 disables) cuts repeated
+  `raw`/`temps` reads and their bus traffic.
+- Kernel: EEPROM-write timeout raised to 20 s; raw strong-pull-up requests
+  are capped at 10 s; unused `AT32_RAW_WAIT_MS` removed.
+- FUSE: map, EEPROM and raw-fd state are protected by separate mutexes and
+  map readers get a consistent snapshot.
+- FUSE: fallback i2c reads use split pointer-write/read (the RK3x combined
+  mode corrupts at 400 kHz); `pio` "invalid" returns `-EIO`; path and option
+  range checks added.
+- Firmware `v0.8.2`: `rtc_hw_backup_write()` unlocks `ERTC_WP` before writing
+  the backup registers; `rtc_hw_set()` validates calendar fields.  Verified
+  across a bridge system reset (RTC keeps host time instead of resetting to
+  2000-01-01).
+
 ### 400 kHz fix on the RK3568
 - Root cause: the RK3x I2C driver's combined write/read mode corrupts the last
   data bits at ~363 kHz.  With the driver unbound, combined reads returned
@@ -34,8 +54,9 @@
   dense 400 kHz load.
 - HIL restores the starting bridge speed after the reset test, so a full
   400 kHz run no longer drops the rest of the suite to 100 kHz.
-- Final 10-minute soak: 776,317 operations, 0 functional errors; 3 recovered
-  controller BUSERR events, no data errors; temp p50 11 ms.
+- Final 10-minute soak on the hardened build: 325,137 operations, 0 errors,
+  `health=0x00 err_bus=0` for the whole run (no BUSERR), final 100 map reads
+  0 failures; map p50 14.6 ms (was 47.7 ms).
 - Final 400 kHz HIL: 39/39 checks; 100 kHz driver+FUSE: 15/15; 1000/1000
   map reads on the final setup.
 - See `docs/hil-results-20261206.md`.

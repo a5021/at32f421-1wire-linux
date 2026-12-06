@@ -839,6 +839,21 @@ def suite_lifecycle(s):
         return abs(rtc - now) < 120, "rtc=%d now=%d" % (rtc, now)
     s.run("L05", "RTC sync at probe", l05)
 
+    def l06():
+        base = int(time.time()) - 30
+        rtc = os.path.join(SYSFS, "rtc")
+        with open(rtc, "w") as fh:
+            fh.write(str(base))
+        time.sleep(0.5)
+        with open(os.path.join(SYSFS, "reset"), "w") as fh:
+            fh.write("1")
+        time.sleep(3.0)
+        if not wait_file(SYSFS + "/version", 10):
+            return False, "bridge did not come back"
+        got = int(read_file(rtc).strip())
+        return base <= got <= base + 120, "set=%d read=%d" % (base, got)
+    s.run("L06", "RTC survives bridge reset", l06)
+
 
 # ---------------------------------------------------------------- fault
 

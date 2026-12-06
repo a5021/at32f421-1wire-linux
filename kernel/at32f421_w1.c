@@ -28,7 +28,8 @@
 
 #define AT32_MAP_RETRIES        5
 #define AT32_I2C_RETRIES        3
-#define AT32_RAW_WAIT_MS        250
+#define AT32_MAP_CACHE_MS_DEF   100
+#define AT32_PULLUP_MAX_MS      10000
 
 struct at32f421 {
 	struct i2c_client *client;
@@ -41,7 +42,14 @@ struct at32f421 {
 	struct bin_attribute raw_attr;
 	struct miscdevice misc;
 	u8 map[AT32_MAP_SIZE];
+	unsigned long map_ts;
+	bool map_valid;
 };
+
+static unsigned int map_cache_ms = AT32_MAP_CACHE_MS_DEF;
+module_param(map_cache_ms, uint, 0644);
+MODULE_PARM_DESC(map_cache_ms,
+		 "bridge map cache lifetime in milliseconds (0 = always read)");
 
 static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 {
@@ -144,15 +152,53 @@ static int at32_read_map_locked(struct at32f421 *d)
 	return -EAGAIN;
 }
 
+static int at32_read_map_cached_locked(struct at32f421 *d)
+{
+	int ret;
+
+	if (d->map_valid && map_cache_ms &&
+	    time_before(jiffies, d->map_ts + msecs_to_jiffies(map_cache_ms)))
+		return 0;
+	ret = at32_read_map_locked(d);
+	if (ret)
+		return ret;
+	d->map_valid = true;
+	d->map_ts = jiffies;
+	return 0;
+}
+
 static int at32_read_map(struct at32f421 *d)
 {
 	int ret;
 
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
-	ret = at32_read_map_locked(d);
+	ret = at32_read_map_cached_locked(d);
 	mutex_unlock(&d->lock);
 	return ret;
+}
+
+/* Copy a consistent slice of the last validated snapshot.  The copy happens
+ * under d->lock so a concurrent refresh cannot tear it. */
+static int at32_map_snapshot(struct at32f421 *d, size_t off, u8 *buf,
+			     size_t len)
+{
+	int ret;
+
+	if (off + len > AT32_MAP_SIZE)
+		return -EINVAL;
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_read_map_cached_locked(d);
+	if (!ret)
+		memcpy(buf, &d->map[off], len);
+	mutex_unlock(&d->lock);
+	return ret;
+}
+
+static void at32_map_invalidate(struct at32f421 *d)
+{
+	d->map_valid = false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,7 +304,7 @@ static int at32_eeprom_write(struct at32f421 *d,
 	if (ret)
 		return ret;
 
-	return at32_cmd_wait(d, 12000);
+	return at32_cmd_wait(d, 20000);
 }
 
 /* Wait for a manager command.  The bridge only dispatches a command between
@@ -268,10 +314,17 @@ static int at32_cmd_wait(struct at32f421 *d, unsigned int timeout_ms)
 {
 	unsigned long deadline = jiffies + msecs_to_jiffies(timeout_ms);
 	u8 state = 0;
+	int ret;
 
 	msleep(300);
 	for (;;) {
-		if (at32_read_retry(d, REG_CMD, &state, 1))
+		/* REG_CMD is inside the bank-1 mailbox window; take d->lock so
+		 * a concurrent raw transaction cannot switch banks under us. */
+		if (mutex_lock_interruptible(&d->lock))
+			return -ERESTARTSYS;
+		ret = at32_read_retry(d, REG_CMD, &state, 1);
+		mutex_unlock(&d->lock);
+		if (ret)
 			return -EIO;
 		if (state == 0x80u)
 			return 0;
@@ -294,14 +347,17 @@ static long at32_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	switch (cmd) {
 	case AT32_IOC_RAW_XFER: {
 		struct at32_raw_req raw;
+		u16 pullup;
 
 		if (copy_from_user(&raw, (void __user *)arg, sizeof(raw)))
 			return -EFAULT;
 		if (raw.tx_len > REG_RAW_TX_MAX || raw.rx_len > REG_RAW_RX_MAX)
 			return -EINVAL;
+		pullup = (raw.pullup_ms > AT32_PULLUP_MAX_MS)
+			 ? AT32_PULLUP_MAX_MS : raw.pullup_ms;
 		ret = at32_raw_run(d, raw.ctrl, raw.tx, raw.tx_len,
-				   raw.rx, raw.rx_len, raw.pullup_ms,
-				   (unsigned int)raw.pullup_ms + 5000u,
+				   raw.rx, raw.rx_len, pullup,
+				   (unsigned int)pullup + 5000u,
 				   &raw.flags, &raw.status);
 		if (copy_to_user((void __user *)arg, &raw, sizeof(raw)))
 			return -EFAULT;
@@ -401,17 +457,18 @@ static ssize_t temps_show(struct device *dev, struct device_attribute *attr,
 			  char *buf)
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 map[AT32_MAP_SIZE];
 	size_t len = 0;
 	u8 count;
 
-	if (at32_read_map(d))
+	if (at32_map_snapshot(d, 0, map, sizeof(map)))
 		return -EIO;
-	count = d->map[REG_DS18B20];
+	count = map[REG_DS18B20];
 	if (count > AT32_DEV_MAX)
 		count = AT32_DEV_MAX;
 	for (u8 i = 0; i < count; i++) {
-		s16 raw = (s16)(d->map[REG_TEMP + 2 * i] |
-				(d->map[REG_TEMP + 2 * i + 1] << 8));
+		s16 raw = (s16)(map[REG_TEMP + 2 * i] |
+				(map[REG_TEMP + 2 * i + 1] << 8));
 
 		if (raw == (s16)0x8000)
 			len += sysfs_emit_at(buf, len, "temp%u=invalid\n", i + 1);
@@ -427,10 +484,11 @@ static ssize_t version_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 version;
 
-	if (at32_read_map(d))
+	if (at32_map_snapshot(d, REG_VERSION, &version, 1))
 		return -EIO;
-	return sysfs_emit(buf, "%u\n", d->map[REG_VERSION]);
+	return sysfs_emit(buf, "%u\n", version);
 }
 static DEVICE_ATTR_RO(version);
 
@@ -438,11 +496,12 @@ static ssize_t devices_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 info[2];
 
-	if (at32_read_map(d))
+	if (at32_map_snapshot(d, REG_DEVICES, info, sizeof(info)))
 		return -EIO;
 	return sysfs_emit(buf, "devices=%u ds18b20=%u\n",
-			  d->map[REG_DEVICES], d->map[REG_DS18B20]);
+			  info[0], info[1]);
 }
 static DEVICE_ATTR_RO(devices);
 
@@ -450,13 +509,11 @@ static ssize_t health_show(struct device *dev, struct device_attribute *attr,
 			   char *buf)
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
-	u8 health, err_bus;
+	u8 info[2];
 
-	if (at32_read_map(d))
+	if (at32_map_snapshot(d, REG_HEALTH, info, sizeof(info)))
 		return -EIO;
-	health = d->map[REG_HEALTH];
-	err_bus = d->map[REG_ERR_BUS];
-	return sysfs_emit(buf, "health=0x%02x err_bus=%u\n", health, err_bus);
+	return sysfs_emit(buf, "health=0x%02x err_bus=%u\n", info[0], info[1]);
 }
 static DEVICE_ATTR_RO(health);
 
@@ -467,19 +524,29 @@ static ssize_t pio_show(struct device *dev, struct device_attribute *attr,
 			char *buf)
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
-	u8 bank = 1;
 	u8 info[3] = { 0 };
-	int ret;
+	int ret = -EIO;
 
-	if (mutex_lock_interruptible(&d->lock))
-		return -ERESTARTSYS;
-	ret = at32_write_retry(d, REG_BANK, &bank, 1);
-	if (!ret)
-		ret = at32_read_retry(d, REG_RAW_TX + REG_RAW_TX_MAX - 3u,
-				      info, sizeof(info));
-	bank = 0;
-	(void)at32_write_retry(d, REG_BANK, &bank, 1);
-	mutex_unlock(&d->lock);
+	/* The marker is written once per publish and then stays put, so a
+	 * single corrupt byte on the bus should not turn into a permanent
+	 * "invalid".  Retry a few times before believing it. */
+	for (int attempt = 0; attempt < 4; attempt++) {
+		u8 bank = 1;
+
+		if (mutex_lock_interruptible(&d->lock))
+			return -ERESTARTSYS;
+		ret = at32_write_retry(d, REG_BANK, &bank, 1);
+		if (!ret)
+			ret = at32_read_retry(d,
+					      REG_RAW_TX + REG_RAW_TX_MAX - 3u,
+					      info, sizeof(info));
+		bank = 0;
+		(void)at32_write_retry(d, REG_BANK, &bank, 1);
+		mutex_unlock(&d->lock);
+		if (!ret && info[2] == 0xA5u)
+			break;
+		usleep_range(1000, 2000);
+	}
 	if (ret)
 		return -EIO;
 	if (info[2] != 0xA5u)
@@ -493,8 +560,13 @@ static ssize_t speed_show(struct device *dev, struct device_attribute *attr,
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
 	u8 speed;
+	int ret;
 
-	if (at32_read_retry(d, REG_SPEED, &speed, 1))
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_read_retry(d, REG_SPEED, &speed, 1);
+	mutex_unlock(&d->lock);
+	if (ret)
 		return -EIO;
 	return sysfs_emit(buf, "%u\n", speed ? 400 : 100);
 }
@@ -513,7 +585,12 @@ static ssize_t speed_store(struct device *dev, struct device_attribute *attr,
 	if (value != 100 && value != 400)
 		return -EINVAL;
 	speed = (value == 400) ? 1u : 0u;
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_SPEED, &speed, 1);
+	if (!ret)
+		at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_RW(speed);
@@ -524,8 +601,13 @@ static ssize_t rtc_show(struct device *dev, struct device_attribute *attr,
 	struct at32f421 *d = dev_get_drvdata(dev);
 	u8 raw[4];
 	u32 value;
+	int ret;
 
-	if (at32_read_retry(d, 0x53, raw, sizeof(raw)))
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_read_retry(d, REG_RTC_UNIX, raw, sizeof(raw));
+	mutex_unlock(&d->lock);
+	if (ret)
 		return -EIO;
 	value = (u32)raw[0] | ((u32)raw[1] << 8) |
 		((u32)raw[2] << 16) | ((u32)raw[3] << 24);
@@ -547,7 +629,12 @@ static ssize_t rtc_store(struct device *dev, struct device_attribute *attr,
 	raw[1] = (u8)((value >> 8) & 0xFFu);
 	raw[2] = (u8)((value >> 16) & 0xFFu);
 	raw[3] = (u8)((value >> 24) & 0xFFu);
-	ret = at32_write_retry(d, 0x53, raw, sizeof(raw));
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_RTC_UNIX, raw, sizeof(raw));
+	if (!ret)
+		at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_RW(rtc);
@@ -557,8 +644,14 @@ static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
 	u8 cmd = CMD_RESCAN;
-	int ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	int ret;
 
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	if (!ret)
+		at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(rescan);
@@ -568,8 +661,13 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
 	u8 cmd = CMD_SYSTEM_RESET;
-	int ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	int ret;
 
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
 	msleep(1000);
 	return ret ? ret : count;
 }
@@ -580,8 +678,14 @@ static ssize_t clear_store(struct device *dev, struct device_attribute *attr,
 {
 	struct at32f421 *d = dev_get_drvdata(dev);
 	u8 cmd = CMD_CLEAR_COUNTERS;
-	int ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	int ret;
 
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	if (!ret)
+		at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(clear);
@@ -598,10 +702,9 @@ static ssize_t at32_raw_read(struct file *filp, struct kobject *kobj,
 		return 0;
 	if (off + count > AT32_MAP_SIZE)
 		count = AT32_MAP_SIZE - off;
-	ret = at32_read_map(d);
+	ret = at32_map_snapshot(d, (size_t)off, buf, count);
 	if (ret)
 		return ret;
-	memcpy(buf, &d->map[off], count);
 	return count;
 }
 

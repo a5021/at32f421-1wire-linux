@@ -30,7 +30,9 @@ RAW = os.path.join(SYSFS, "raw")
 STATE = None
 EEPROM = None
 TEMPS = []
-EEPROM_MD5 = "0db035207013638c76c04769f5deb0aa"
+# Recorded from the first read in main(); a soak only needs the contents to
+# stay stable, not to match a value from another bench session.
+EEPROM_MD5 = None
 
 for root, _dirs, files in os.walk(os.path.join(FUSE, "devices")):
     if "temperature" in files:
@@ -96,7 +98,7 @@ def do_eeprom():
     if len(data) != 128:
         return False, "len=%d" % len(data)
     md5 = hashlib.md5(data).hexdigest()
-    if md5 != EEPROM_MD5:
+    if EEPROM_MD5 is not None and md5 != EEPROM_MD5:
         return False, "md5=%s" % md5
     return True, ""
 
@@ -159,6 +161,12 @@ def main():
         except OSError:
             pass
     print("health before:", health())
+    global EEPROM_MD5
+    try:
+        EEPROM_MD5 = hashlib.md5(read_file(EEPROM)).hexdigest()
+    except OSError as exc:
+        raise SystemExit("cannot read EEPROM: %s" % exc)
+    print("eeprom baseline:", EEPROM_MD5)
     rss0 = hil.fuse_rss()
     dmesg0 = hil.dmesg_errors()
     start = time.monotonic()
