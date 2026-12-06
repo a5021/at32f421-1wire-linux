@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+/*
+ * ROCK 3A production overlay: enable I2C3 at 400 kHz measured and add the
+ * AT32F421 bridge client.
+ *
+ * The RK3x controller plus the bridge clock stretching has about 10 %
+ * overhead, so 440 kHz nominal is used to measure 400.0 kHz on the wire.
+ * This is the same calibration the RP2040 tester used.
+ *
+ * Install into /boot/overlay-user/at32f421-w1-400k.dtbo and add
+ *   user_overlays=at32f421-w1-400k
+ * to /boot/armbianEnv.txt, then reboot.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/i2c@fe5c0000";
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			clock-frequency = <440000>;
+
+			at32f421_w1: w1-bridge@42 {
+				compatible = "a5021,at32f421-1wire";
+				reg = <0x42>;
+				status = "okay";
+			};
+		};
+	};
+};

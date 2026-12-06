@@ -119,3 +119,23 @@ Two fixes were needed for this run:
   trailing NULs in temperature reads).
 - `at32f421_w1` now retries magic/version mismatches and failed chunks
   instead of returning `-ENODEV` on the first bad map attempt.
+
+## Production overlay and final regression
+
+The 400 kHz setup is now a normal overlay, not a test-only file:
+
+- `overlays/at32f421-w1-400k.dts` enables I2C3, adds the bridge client and
+  sets `clock-frequency = <440000>` (400.0 kHz measured).
+- `scripts/install.sh --overlay-400k` installs it and selects
+  `user_overlays=at32f421-w1-400k`.
+- `scripts/install.sh --overlay` remains the 100 kHz client overlay.
+
+After the final driver/FUSE changes (`direct_io`, map retries, clear
+attribute, split reads), the full HIL suite was rerun on both overlays:
+
+- 400 kHz production overlay: 36/36 checks;
+- 100 kHz production overlay: 36/36 checks;
+- 1000/1000 map reads on the final 400 kHz setup, `health=0x00`;
+- services active, 0 failed units.
+
+The dense 10-minute test above was run on the same 400 kHz setup.

@@ -57,10 +57,9 @@ There are two paths into the bridge:
 - `libfuse3-dev` and `pkg-config` for `1wirefs`.
 - The bridge on an enabled I2C bus. On the ROCK 3A it is on **I2C3**
   (header pins 3/5), enabled with the `rockchip-rk3566-i2c3-m0` overlay.
-- 100 kHz is the controller default. 400 kHz mode is available with the
-  `tests/hil/overlays/at32f421-400k.dts` overlay; it requests 440 kHz nominal
-  so the measured SCL is 400.0 kHz (the same calibration the RP2040 tester
-  used).
+- 100 kHz is the controller default. 400 kHz mode uses the production
+  overlay `overlays/at32f421-w1-400k.dts`; it requests 440 kHz nominal so the
+  measured SCL is 400.0 kHz (the same calibration the RP2040 tester used).
 
 ## Install
 
@@ -74,9 +73,13 @@ sudo systemctl start at32f421-w1.service 1wirefs.service
 ```
 
 `install.sh` builds the module and `1wirefs`, installs the systemd units and
-enables both services. Add `--overlay` if you also want the device-tree
-overlay installed under `/boot/overlay-user/`; reboot after that so the bus
-and the I2C client are created by the device tree.
+enables both services. Add `--overlay` for the 100 kHz device-tree overlay or
+`--overlay-400k` for the 400 kHz measured overlay; reboot after that so the
+bus and the I2C client are created by the device tree.
+
+```sh
+sudo ./scripts/install.sh --overlay-400k   # 400.0 kHz measured
+```
 
 For development, build the two parts separately:
 

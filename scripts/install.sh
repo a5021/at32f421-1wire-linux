@@ -4,15 +4,26 @@
 # Build and install the kernel module, the FUSE daemon and the systemd units.
 # Run as root on the target:
 #
-#   sudo ./scripts/install.sh              # module + 1wirefs + services
-#   sudo ./scripts/install.sh --overlay    # also install the DT overlay
+#   sudo ./scripts/install.sh                # module + 1wirefs + services
+#   sudo ./scripts/install.sh --overlay      # DT overlay, 100 kHz
+#   sudo ./scripts/install.sh --overlay-400k # DT overlay, 400 kHz measured
 #
 set -e
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-WITH_OVERLAY=0
+OVERLAY=
+OVERLAY_SRC=
 
-[ "$1" = "--overlay" ] && WITH_OVERLAY=1
+case "${1:-}" in
+    --overlay)
+        OVERLAY=at32f421-w1
+        OVERLAY_SRC="$ROOT/overlays/at32f421-w1.dts"
+        ;;
+    --overlay-400k)
+        OVERLAY=at32f421-w1-400k
+        OVERLAY_SRC="$ROOT/overlays/at32f421-w1-400k.dts"
+        ;;
+esac
 
 echo "== build =="
 make -C "$ROOT/kernel"
@@ -29,21 +40,34 @@ systemctl daemon-reload
 systemctl enable at32f421-w1.service
 systemctl enable 1wirefs.service
 
-if [ "$WITH_OVERLAY" = "1" ]; then
-    echo "== device-tree overlay =="
+if [ -n "$OVERLAY" ]; then
+    echo "== device-tree overlay: $OVERLAY =="
     command -v dtc >/dev/null || {
-        echo "dtc is required for --overlay" >&2
+        echo "dtc is required for $1" >&2
         exit 1
     }
     mkdir -p /boot/overlay-user
-    dtc -@ -I dts -O dtb -o /boot/overlay-user/at32f421-w1.dtbo \
-        "$ROOT/overlays/at32f421-w1.dts"
+    dtc -@ -I dts -O dtb -o "/boot/overlay-user/$OVERLAY.dtbo" "$OVERLAY_SRC"
     cp -a /boot/armbianEnv.txt "/root/armbianEnv.txt.pre-at32f421-$(date +%Y%m%d%H%M%S)"
     if grep -q '^user_overlays=' /boot/armbianEnv.txt; then
-        grep -q 'at32f421-w1' /boot/armbianEnv.txt || \
-            sed -i 's/^user_overlays=\(.*\)/user_overlays=\1 at32f421-w1/' /boot/armbianEnv.txt
+        current=$(sed -n 's/^user_overlays=//p' /boot/armbianEnv.txt)
+        # Drop both bridge variants, keep any other overlays, then append the
+        # selected one.  Remove the 400k name first: it has the 100k name as a
+        # prefix.
+        rest=$(printf ' %s ' "$current" | sed \
+            -e 's/ at32f421-w1-400k / /g' \
+            -e 's/ at32f421-w1 / /g' \
+            -e 's/ at32f421-400k / /g' \
+            -e 's/^ *//' -e 's/ *$//')
+        if [ -n "$rest" ]; then
+            sed -i "s/^user_overlays=.*/user_overlays=$rest $OVERLAY/" \
+                /boot/armbianEnv.txt
+        else
+            sed -i "s/^user_overlays=.*/user_overlays=$OVERLAY/" \
+                /boot/armbianEnv.txt
+        fi
     else
-        echo 'user_overlays=at32f421-w1' >> /boot/armbianEnv.txt
+        echo "user_overlays=$OVERLAY" >> /boot/armbianEnv.txt
     fi
     echo "overlay installed; reboot to let the bridge probe automatically"
 fi
