@@ -353,7 +353,7 @@ async function loadEvents(){const e=await get('/api/events');document.getElement
 async function loadDmesg(){const d=await get('/api/dmesg');document.getElementById('dmesg').textContent=d.text;}
 async function loadSystem(){const s=await get('/api/system');document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});document.getElementById('rawresult').textContent=JSON.stringify(r,null,2);}
-function refresh(){loadMap();loadMailbox();loadEeprom();loadDiag();loadEvents();loadDmesg();loadSystem();}
+function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');
 es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){}};
 es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};

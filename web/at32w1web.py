@@ -362,8 +362,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for idx in candidates:
                 try:
                     with open(idx, "rb") as f:
-                        self._send(200, f.read(), "text/html; charset=utf-8")
-                        return
+                        data = f.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Expires", "0")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 except OSError:
                     continue
             self._send(404, "index.html missing", "text/plain")
