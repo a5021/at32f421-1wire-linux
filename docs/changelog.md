@@ -25,6 +25,9 @@
 - Driver syncs the bridge RTC from host time at probe when it is unset or
   more than 60 s off.
 - DS2413: added decoded `latches`/`pins` files alongside the raw `state`.
+- CI now also builds the kernel module and syntax-checks the Python helpers;
+  a manual `hil` workflow runs the functional suites and dense soak on a
+  self-hosted `rock3a` runner.
 - Final 10-minute soak: 776,317 operations, 0 functional errors; 3 recovered
   controller BUSERR events, no data errors; temp p50 11 ms.
 - Final 400 kHz HIL: 39/39 checks; 100 kHz driver+FUSE: 15/15; 1000/1000

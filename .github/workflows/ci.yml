@@ -15,6 +15,27 @@ jobs:
           sudo apt-get install -y libfuse3-dev pkg-config
       - name: Build 1wirefs
         run: make -C fuse
+
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential linux-headers-generic
+      - name: Build the module
+        run: |
+          KDIR=$(ls -d /usr/src/linux-headers-*-generic 2>/dev/null | tail -1)
+          echo "using $KDIR"
+          make -C kernel KDIR="$KDIR"
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax-check scripts and HIL
+        run: python3 -m py_compile scripts/*.py tests/hil/*.py
       - name: Check protocol against firmware
         run: |
           git clone --depth 1 -b main \

@@ -58,6 +58,19 @@ The decoder mapping is fixed in `la_capture.py` (`D2` SCL, `D1` SDA, `D0`
 `direct_probe.py` is a diagnostic runner for transfer-length and map-region
 read stability.  Run it after stopping `1wirefs` and unbinding the i2c client.
 
+## CI
+
+`.github/workflows/ci.yml` builds `1wirefs`, compiles the kernel module against
+`linux-headers-generic` and syntax-checks the Python helpers on every push.
+
+`hil.yml` is a manual (`workflow_dispatch`) run on a self-hosted runner with
+the `rock3a` label.  It runs the functional suites and the dense soak, then
+uploads both JSON reports.  Trigger it with:
+
+```sh
+gh workflow run hil.yml -f minutes=10 -f threads=12
+```
+
 
 ## Coverage
 

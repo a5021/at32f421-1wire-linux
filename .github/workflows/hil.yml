@@ -1,0 +1,50 @@
+name: hil
+
+# Hardware-in-the-loop run on the ROCK 3A.  Requires a self-hosted runner with
+# the labels `self-hosted` and `rock3a`, running as root (or with passwordless
+# sudo) on the target with the bridge wired and 1wirefs mounted.
+#
+# Trigger it manually from the Actions tab:
+#   gh workflow run hil.yml -f minutes=10
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: dense soak duration in minutes
+        required: false
+        default: "5"
+      threads:
+        description: dense soak thread count
+        required: false
+        default: "12"
+
+jobs:
+  rock3a:
+    runs-on: [self-hosted, rock3a]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preconditions
+        run: |
+          test -e /dev/at32f421_raw
+          test -e /run/1wire/bridge/health
+          systemctl is-active at32f421-w1 1wirefs
+      - name: Functional suites
+        run: |
+          sudo python3 tests/hil/hil.py driver fuse direct fault lifecycle \
+            --json hil.json
+      - name: Dense soak
+        run: |
+          echo 400 | sudo tee /run/1wire/bridge/speed
+          sleep 0.3
+          sudo python3 tests/hil/dense.py \
+            --minutes "${{ inputs.minutes }}" \
+            --threads "${{ inputs.threads }}" \
+            --json dense.json
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hil-reports
+          path: |
+            hil.json
+            dense.json
