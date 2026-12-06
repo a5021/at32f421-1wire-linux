@@ -489,7 +489,7 @@ async function loadMailbox(){
     let a='';
     for(let i=0;i<16;i++){
       const v=m.data[off+i];
-      b+='<span data-off="'+off+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
+      b+='<span data-off="'+(off+i)+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
       a+=(v>=32&&v<127)?String.fromCharCode(v):'.';
     }
     b+='</div><span class="hexascii">'+a+'</span></div>';

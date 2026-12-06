@@ -8,7 +8,9 @@
   with Match ROM + Read Scratchpad (0xBE), one raw transaction per sensor.
 - Web: Mailbox and EEPROM hex dumps now have per-byte tooltips (bit decoding
   for CTRL/FLAGS/STATUS; block/offset/ASCII for the EEPROM); tapping pins
-  the tooltip on touch screens.
+  the tooltip on touch screens.  Mailbox tooltips use the real byte offset,
+  not the row base.
+- Kernel 0.10.25.
 - Kernel: `selected` sysfs attribute (0..15).
 - Tests: DS18B20 scratchpad/CRC helpers.
 

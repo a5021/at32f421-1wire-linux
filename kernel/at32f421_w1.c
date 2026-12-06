@@ -1052,5 +1052,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.24");
+MODULE_VERSION("0.10.25");
 MODULE_LICENSE("GPL");
