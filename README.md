@@ -138,7 +138,8 @@ hexdump -C /run/1wire/bridge/raw
     3a-<rom>/  id family state output
 ```
 
-- `temperature` is in milli-degrees Celsius.
+- `temperature` is in milli-degrees Celsius.  Reads share a 200 ms map cache,
+  so reading all sensors does not fetch the map once per file.
 - `eeprom` is the 128-byte DS2431. The first read fetches it in four 32-byte
   windows and caches it (about 1.7 s); later reads are instant. It is
   read-only through FUSE while DS2431 writes remain experimental.

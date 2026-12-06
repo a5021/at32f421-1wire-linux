@@ -26,6 +26,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "at32f421_ioctl.h"
@@ -177,6 +178,35 @@ static bool map_refresh(void)
 		return false;
 	memcpy(g_map.data, map, sizeof(map));
 	g_map.valid = true;
+	return true;
+}
+
+/* The bridge publishes once per ~1.3 s cycle.  A short cache lets one
+ * directory traversal or a seven-file temperature read share one 256-byte
+ * map read instead of fetching it for every file. */
+#define MAP_CACHE_MS 200
+static struct timespec g_map_ts;
+static bool g_map_ts_valid;
+
+static bool map_refresh_cached(void)
+{
+	struct timespec now;
+	long ms;
+
+	if (g_map.valid && g_map_ts_valid) {
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		ms = (now.tv_sec - g_map_ts.tv_sec) * 1000L +
+		     (now.tv_nsec - g_map_ts.tv_nsec) / 1000000L;
+		if (ms >= 0 && ms < MAP_CACHE_MS)
+			return true;
+	}
+	if (!map_refresh()) {
+		g_map.valid = false;
+		g_map_ts_valid = false;
+		return false;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &g_map_ts);
+	g_map_ts_valid = true;
 	return true;
 }
 
@@ -412,8 +442,14 @@ static int fallback_bridge_file(const char *name, char *buf, size_t size,
 {
 	char text[128];
 
-	if (!map_refresh())
+	/* The raw file is a debug view and must be fresh; the small text files
+	 * can share the short map cache. */
+	if (!strcmp(name, "raw")) {
+		if (!map_refresh())
+			return -EIO;
+	} else if (!map_refresh_cached()) {
 		return -EIO;
+	}
 
 	if (!strcmp(name, "version"))
 		snprintf(text, sizeof(text), "%u\n", g_map.data[REG_VERSION]);
@@ -449,7 +485,7 @@ static int fallback_device_file(const char *id, uint8_t family,
 	uint32_t index = 0;
 	uint8_t devices;
 
-	if (!map_refresh())
+	if (!map_refresh_cached())
 		return -EIO;
 	devices = g_map.data[REG_DEVICES];
 	if (devices > MAX_DEVICES)
@@ -564,7 +600,7 @@ static int list_devices(fuse_fill_dir_t filler, void *buf)
 			return 0;
 	}
 
-	if (!map_refresh())
+	if (!map_refresh_cached())
 		return -EIO;
 	uint8_t devices = g_map.data[REG_DEVICES];
 

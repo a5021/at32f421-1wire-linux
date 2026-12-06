@@ -139,3 +139,18 @@ attribute, split reads), the full HIL suite was rerun on both overlays:
 - services active, 0 failed units.
 
 The dense 10-minute test above was run on the same 400 kHz setup.
+
+## Temperature cache
+
+`1wirefs` now keeps the 256-byte map for 200 ms.  One directory traversal or
+a seven-file temperature read shares one map fetch instead of refreshing it
+for every file.  `bridge/raw` still forces a fresh read.
+
+- sequential 7-temperature loop: p50 **2.6 ms** (was ~900 ms under load);
+- dense 2-minute test after the cache: temp p50 **10.5 ms**, p99 71.6 ms;
+- map p50 47.7 ms, state p50 95.9 ms, cached EEPROM p50 0.78 ms;
+- 0 errors, health `0x00`, final 100 map reads 0 failures.
+
+The 10-minute dense result above was taken before this cache; the 2-minute
+dense run after it is clean.  The cache only reduces FUSE-side map fetches,
+it does not change the I2C transactions themselves.

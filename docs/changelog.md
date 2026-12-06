@@ -13,6 +13,8 @@
 - 100 kHz regression: 36/36 HIL checks.
 - Exact 400 kHz: the overlay requests 440 kHz nominal, which measures
   400.0 kHz on the wire (the same calibration the RP2040 tester used).
+- `1wirefs`: 200 ms map cache; a seven-temperature loop dropped from ~900 ms
+  to ~2.6 ms (dense 2-minute check: 0 errors).
 - See `docs/hil-results-20261206.md`.
 
 ## 2026-12-05
