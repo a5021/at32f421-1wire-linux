@@ -1,0 +1,16 @@
+[Unit]
+Description=AT32F421 1-Wire web console
+After=at32f421-w1.service 1wirefs.service
+Requires=at32f421-w1.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/at32f421-web.conf
+ExecStart=/usr/bin/python3 /usr/local/sbin/at32w1web.py --port ${AT32WEB_PORT} --bind ${AT32WEB_BIND}
+Restart=on-failure
+RestartSec=2
+StartLimitIntervalSec=30
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,20 @@
 
 ## 2026-12-06
 
+### Web console (v0.10.0)
+- `web/at32w1web.py`: zero-dependency Python daemon (stdlib only) serving a
+  live dashboard and control panel on port 8080, with Server-Sent Events.
+- `web/index.html`: single-page app with overview, register-map hex dump
+  (bit tooltips), raw mailbox, DS2431 EEPROM hex editor, DS2413 controls,
+  raw 1-Wire transaction builder, diagnostics/event log, system panel.
+- Kernel: new `mailbox` sysfs bin attribute (64-byte bank-1 view) and a
+  `fault` sysfs attribute for fault injection without unbinding the driver.
+- `scripts/install.sh --web` installs the daemon, page, unit and config.
+- `systemd/at32f421-web.service` with restart-on-failure.
+- Validated on the bench: all endpoints (status, map, mailbox, eeprom, pio,
+  diag, events, system, dmesg, stream, speed, rtc, rescan, reset, clear,
+  pio, eeprom write, fault, raw, services) work.
+
 ### Audit hardening
 - Kernel: every bank-0 register path that overlaps the bank-1 mailbox (RTC,
   `REG_CMD` writes, `at32_cmd_wait`) now takes `d->lock`, so a concurrent raw

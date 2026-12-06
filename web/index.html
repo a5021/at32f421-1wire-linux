@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AT32F421 1-Wire Console</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:13px}
+header{padding:10px 16px;background:#121821;border-bottom:1px solid #1f2a36;display:flex;align-items:center;gap:12px}
+header h1{margin:0;font-size:15px;color:#7dd3fc}
+header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11px}
+.tabs{display:flex;gap:2px;padding:8px 16px 0;background:#0b0f14;border-bottom:1px solid #1f2a36;flex-wrap:wrap}
+.tab{padding:6px 12px;cursor:pointer;border:1px solid #1f2a36;border-bottom:none;border-radius:6px 6px 0 0;background:#0e141b;color:#9fb3c8}
+.tab.active{background:#121821;color:#7dd3fc;border-color:#2a3a4a}
+main{padding:12px 16px}
+section{display:none} section.active{display:block}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.card{background:#121821;border:1px solid #1f2a36;border-radius:8px;padding:10px}
+.card h3{margin:0 0 8px;font-size:12px;color:#7dd3fc;text-transform:uppercase;letter-spacing:.5px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:2px 8px}
+.kv .k{color:#7a8fa3} .kv .v{color:#e6f0fa}
+.tempgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px}
+.temp{background:#0e141b;border:1px solid #1f2a36;border-radius:6px;padding:6px;text-align:center}
+.temp .id{font-size:10px;color:#7a8fa3} .temp .val{font-size:16px;font-weight:bold}
+.good{color:#4ade80} warn{color:#fbbf24} bad{color:#f87171}
+.hex{font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
+.hexrow{display:flex;gap:8px;align-items:center}
+.hexoff{color:#5a6f85;width:36px}
+.hexbytes{display:flex;gap:2px;flex-wrap:wrap}
+.hexbytes span{width:22px;text-align:center;cursor:pointer;border-radius:3px;padding:1px}
+.hexbytes span:hover{background:#2a3a4a}
+.hexascii{color:#5a6f85;letter-spacing:1px}
+.legend{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:11px}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.legend i{width:10px;height:10px;display:inline-block;border-radius:2px}
+input,button,select,textarea{background:#0e141b;color:#d6e2ee;border:1px solid #2a3a4a;border-radius:4px;padding:4px 8px;font-family:inherit;font-size:12px}
+button{cursor:pointer;background:#1f3a5a} button:hover{background:#2a4a7a} button.danger{background:#5a1f1f}
+textarea{width:100%;font-family:inherit}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
+canvas{width:100%;height:160px;background:#0e141b;border:1px solid #1f2a36;border-radius:6px}
+small{color:#7a8fa3}
+.tooltip{position:fixed;background:#000;border:1px solid #444;padding:4px 6px;font-size:11px;border-radius:4px;pointer-events:none;display:none;z-index:10}
+</style>
+</head>
+<body>
+<header>
+  <h1>AT32F421 1-Wire Console</h1>
+  <span class="pill" id="conn">connecting…</span>
+  <span class="pill" id="overlay">overlay: ?</span>
+  <span class="pill" id="speedpill">speed: ?</span>
+  <span class="pill" id="healthpill">health: ?</span>
+</header>
+<div class="tabs">
+  <div class="tab active" data-tab="overview">Overview</div>
+  <div class="tab" data-tab="map">Registers</div>
+  <div class="tab" data-tab="mailbox">Mailbox</div>
+  <div class="tab" data-tab="eeprom">EEPROM</div>
+  <div class="tab" data-tab="pio">DS2413</div>
+  <div class="tab" data-tab="raw">Raw TX</div>
+  <div class="tab" data-tab="diag">Diagnostics</div>
+  <div class="tab" data-tab="system">System</div>
+</div>
+<main>
+<section id="overview" class="active">
+  <div class="grid">
+    <div class="card">
+      <h3>Bridge</h3>
+      <div class="kv">
+        <div class="k">version</div><div class="v" id="ver">-</div>
+        <div class="k">devices</div><div class="v" id="devs">-</div>
+        <div class="k">health</div><div class="v" id="health">-</div>
+        <div class="k">err_bus</div><div class="v" id="errbus">-</div>
+        <div class="k">speed</div><div class="v" id="speed">-</div>
+        <div class="k">rtc</div><div class="v" id="rtc">-</div>
+        <div class="k">host now</div><div class="v" id="hostnow">-</div>
+        <div class="k">delta</div><div class="v" id="rtcdelta">-</div>
+        <div class="k">paused</div><div class="v" id="paused">-</div>
+        <div class="k">pio</div><div class="v" id="pio">-</div>
+        <div class="k">latches</div><div class="v" id="latches">-</div>
+        <div class="k">pins</div><div class="v" id="pins">-</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Controls</h3>
+      <div class="row">
+        <button onclick="post('/api/speed',{value:400})">Speed 400</button>
+        <button onclick="post('/api/speed',{value:100})">Speed 100</button>
+        <button onclick="post('/api/rescan')">Rescan</button>
+        <button onclick="post('/api/clear')">Clear counters</button>
+      </div>
+      <div class="row">
+        <button class="danger" onclick="if(confirm('Reset bridge?'))post('/api/reset')">Reset bridge</button>
+      </div>
+      <div class="row">
+        <label>RTC epoch <input id="rtcval" size="12"></label>
+        <button onclick="post('/api/rtc',{value:+document.getElementById('rtcval').value})">Set</button>
+        <button onclick="document.getElementById('rtcval').value=Math.floor(Date.now()/1000)">Now</button>
+      </div>
+      <div class="row">
+        <label>PIO out <input id="pioval" size="3" value="0"></label>
+        <button onclick="post('/api/pio',{value:+document.getElementById('pioval').value})">Write</button>
+        <button onclick="post('/api/pio',{value:0})">0</button>
+        <button onclick="post('/api/pio',{value:1})">1</button>
+        <button onclick="post('/api/pio',{value:2})">2</button>
+        <button onclick="post('/api/pio',{value:3})">3</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Temperatures (m°C)</h3>
+      <div class="tempgrid" id="temps"></div>
+    </div>
+    <div class="card">
+      <h3>Health bits</h3>
+      <div id="healthbits"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:10px">
+    <h3>Temperature trend (last 5 min)</h3>
+    <canvas id="chart"></canvas>
+  </div>
+</section>
+
+<section id="map">
+  <div class="card">
+    <h3>Register map (256 B) — bank 0</h3>
+    <div class="legend" id="maplegend"></div>
+    <div class="hex" id="mapview"></div>
+  </div>
+</section>
+
+<section id="mailbox">
+  <div class="card">
+    <h3>Raw mailbox (bank 1, 64 B)</h3>
+    <div class="hex" id="mbview"></div>
+  </div>
+</section>
+
+<section id="eeprom">
+  <div class="card">
+    <h3>DS2431 EEPROM (128 B)</h3>
+    <div>MD5: <span id="eeprommd5">-</span></div>
+    <div class="hex" id="eepromview"></div>
+    <h3 style="margin-top:10px">Write block (8 B)</h3>
+    <div class="row">
+      <label>block 0..15 <input id="eblk" size="3" value="14"></label>
+      <label>hex (16 chars) <input id="eblkdata" size="20" value="0000000000000000"></label>
+      <button onclick="writeEeprom()">Write</button>
+    </div>
+    <small>First write after boot can take several seconds.</small>
+  </div>
+</section>
+
+<section id="pio">
+  <div class="card">
+    <h3>DS2413 PIO</h3>
+    <div class="kv">
+      <div class="k">raw</div><div class="v" id="pio2">-</div>
+      <div class="k">latches</div><div class="v" id="latches2">-</div>
+      <div class="k">pins</div><div class="v" id="pins2">-</div>
+    </div>
+    <div class="row">
+      <button onclick="post('/api/pio',{value:0})">out=0 (0xf0)</button>
+      <button onclick="post('/api/pio',{value:1})">out=1 (0xd2)</button>
+      <button onclick="post('/api/pio',{value:2})">out=2 (0x78)</button>
+      <button onclick="post('/api/pio',{value:3})">out=3 (0x5a)</button>
+    </div>
+  </div>
+</section>
+
+<section id="raw">
+  <div class="card">
+    <h3>Raw 1-Wire transaction</h3>
+    <div class="row">
+      <label>ctrl (0..255) <input id="rawctrl" size="4" value="1"></label>
+      <label>rx_len <input id="rawrx" size="3" value="1"></label>
+      <label>pullup_ms <input id="rawpull" size="5" value="0"></label>
+    </div>
+    <div class="row">
+      <label>tx hex (space separated) <input id="rawtx" size="60" value="cc f5"></label>
+    </div>
+    <div class="row">
+      <button onclick="runRaw()">Run</button>
+    </div>
+    <pre id="rawresult"></pre>
+  </div>
+  <div class="card">
+    <h3>Fault injection</h3>
+    <div class="row">
+      <button onclick="post('/api/fault',{code:1})">1</button>
+      <button onclick="post('/api/fault',{code:3})">3</button>
+      <button onclick="post('/api/fault',{code:4})">4</button>
+      <button onclick="post('/api/fault',{code:5})">5</button>
+      <button onclick="post('/api/fault',{code:8})">8</button>
+      <button onclick="post('/api/fault',{code:9})">9</button>
+      <button onclick="post('/api/fault',{code:10})">10</button>
+    </div>
+  </div>
+</section>
+
+<section id="diag">
+  <div class="card">
+    <h3>Diagnostics registers</h3>
+    <div id="diag"></div>
+  </div>
+  <div class="card">
+    <h3>Event log</h3>
+    <div class="row">
+      <button onclick="loadEvents()">Refresh</button>
+      <button class="danger" onclick="post('/api/clear')">Clear counters+log</button>
+    </div>
+    <pre id="events"></pre>
+  </div>
+</section>
+
+<section id="system">
+  <div class="card">
+    <h3>System</h3>
+    <div id="systeminfo"></div>
+    <div class="row">
+      <button onclick="post('/api/services',{action:'restart-1wirefs'})">Restart 1wirefs</button>
+      <button onclick="post('/api/services',{action:'reload-module'})">Reload module</button>
+      <button class="danger" onclick="if(confirm('Reboot the board?'))post('/api/services',{action:'reboot'})">Reboot</button>
+    </div>
+  </div>
+  <div class="card">
+    <h3>dmesg (tail)</h3>
+    <pre id="dmesg" style="max-height:300px;overflow:auto"></pre>
+    <button onclick="loadDmesg()">Refresh</button>
+  </div>
+</section>
+</main>
+<div class="tooltip" id="tooltip"></div>
+<script>
+const tabs=document.querySelectorAll('.tab');
+tabs.forEach(t=>t.addEventListener('click',()=>{
+  tabs.forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
+  document.getElementById(t.dataset.tab).classList.add('active');
+}));
+async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
+async function get(url){const r=await fetch(url);return r.json();}
+
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+function fmtTemp(mc){if(mc===null)return '—';return (mc/1000).toFixed(2);}
+
+let chartBuf={};
+function pushChart(temps){
+  const now=Date.now();
+  temps.forEach((t,i)=>{
+    if(!chartBuf[i])chartBuf[i]=[];
+    chartBuf[i].push({x:now,y:t.mc/1000});
+    if(chartBuf[i].length>300)chartBuf[i].shift();
+  });
+  drawChart();
+}
+function drawChart(){
+  const c=document.getElementById('chart'); if(!c) return;
+  const ctx=c.getContext('2d'); const W=c.width=c.clientWidth*devicePixelRatio; const H=c.height=160*devicePixelRatio;
+  ctx.clearRect(0,0,W,H);
+  const all=[]; for(let i in chartBuf) chartBuf[i].forEach(p=>all.push(p));
+  if(!all.length) return;
+  let ymin=Infinity,ymax=-Infinity,xmin=Infinity,xmax=-Infinity;
+  for(let i in chartBuf) chartBuf[i].forEach(p=>{ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);xmin=Math.min(xmin,p.x);xmax=Math.max(xmax,p.x);});
+  if(ymax-ymin<0.5){ymin-=0.25;ymax+=0.25;}
+  const colors=['#7dd3fc','#4ade80','#fbbf24','#f87171','#c084fc','#fb923c','#22d3ee'];
+  for(let i in chartBuf){
+    const pts=chartBuf[i]; if(pts.length<2) continue;
+    ctx.strokeStyle=colors[i%colors.length]; ctx.lineWidth=1.5*devicePixelRatio; ctx.beginPath();
+    pts.forEach((p,k)=>{const x=(p.x-xmin)/(xmax-xmin)*W; const y=H-(p.y-ymin)/(ymax-ymin)*H; if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+    ctx.stroke();
+  }
+}
+
+const HEALTH_BITS=[{bit:1,name:'BUSERR'},{bit:2,name:'ARLOST'},{bit:4,name:'OUF'},{bit:8,name:'SDA_STUCK'},{bit:16,name:'RECOVERED'},{bit:32,name:'RECOVERY_FAILED'},{bit:64,name:'WDT_RESET'},{bit:128,name:'SW_RESET'}];
+function renderHealthBits(b){
+  if(b===null){document.getElementById('healthbits').innerHTML='—';return;}
+  document.getElementById('healthbits').innerHTML=HEALTH_BITS.map(h=>'<span style="margin-right:8px;color:'+(b&h.bit?'#f87171':'#4b5563')+'">'+h.name+'</span>').join('');
+}
+
+function renderStatus(s){
+  document.getElementById('conn').textContent='live';
+  document.getElementById('ver').textContent=s.version;
+  document.getElementById('devs').textContent=s.devices;
+  document.getElementById('health').textContent=s.health;
+  document.getElementById('errbus').textContent=s.err_bus;
+  document.getElementById('speed').textContent=s.speed;
+  document.getElementById('rtc').textContent=s.rtc;
+  document.getElementById('hostnow').textContent=s.host_now;
+  document.getElementById('rtcdelta').textContent=s.rtc_delta;
+  document.getElementById('paused').textContent=s.paused;
+  document.getElementById('pio').textContent=s.pio_text||s.pio_raw;
+  document.getElementById('latches').textContent=s.latches;
+  document.getElementById('pins').textContent=s.pins;
+  document.getElementById('speedpill').textContent='speed: '+s.speed;
+  document.getElementById('healthpill').textContent='health: '+s.health;
+  renderHealthBits(s.health_byte);
+  const tg=document.getElementById('temps');
+  tg.innerHTML=s.temps.map(t=>'<div class="temp"><div class="id">'+esc(t.id)+'</div><div class="val '+(t.mc===null?'bad':'good')+'">'+fmtTemp(t.mc)+'</div></div>').join('');
+  pushChart(s.temps);
+  // header overlay
+  fetch('/api/system').then(r=>r.json()).then(sys=>{document.getElementById('overlay').textContent='overlay: '+(sys.overlay||'').split('user_overlays=')[1]||'?';}).catch(()=>{});
+}
+
+let mapData=null;
+function renderMap(m){
+  mapData=m.data;
+  const rows=[];
+  for(let off=0;off<256;off+=16){
+    let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';
+    let ascii='';
+    for(let i=0;i<16;i++){
+      const v=m.data[off+i];
+      const name=m.fields[off+i].name;
+      b+='<span data-off="'+(off+i)+'" data-name="'+(name||'')+'" data-val="'+v+'">'+v.toString(16).padStart(2,'0')+'</span>';
+      ascii += (v>=32 && v<127)?String.fromCharCode(v):'.';
+    }
+    b+='</div><span class="hexascii">'+ascii+'</span></div>';
+    rows.push(b);
+  }
+  document.getElementById('mapview').innerHTML=rows.join('');
+  // tooltip
+  document.querySelectorAll('#mapview span[data-off]').forEach(el=>{
+    el.addEventListener('mouseenter',e=>{
+      const t=document.getElementById('tooltip');
+      t.style.display='block';
+      t.textContent='0x'+(+el.dataset.off).toString(16).padStart(2,'0')+' = 0x'+(+el.dataset.val).toString(16).padStart(2,'0')+' ('+el.dataset.val+')'+(el.dataset.name?'  '+el.dataset.name:'');
+    });
+    el.addEventListener('mousemove',e=>{const t=document.getElementById('tooltip');t.style.left=(e.clientX+12)+'px';t.style.top=(e.clientY+12)+'px';});
+    el.addEventListener('mouseleave',()=>{document.getElementById('tooltip').style.display='none';});
+  });
+}
+
+async function loadMap(){const m=await get('/api/map');renderMap(m);}
+async function loadMailbox(){const m=await get('/api/mailbox');const rows=[];for(let off=0;off<64;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('mbview').innerHTML=rows.join('');}
+async function loadEeprom(){const m=await get('/api/eeprom');document.getElementById('eeprommd5').textContent=m.md5;const rows=[];for(let off=0;off<128;off+=16){let b='<div class="hexrow"><span class="hexoff">'+off.toString(16).padStart(2,'0')+'</span><div class="hexbytes">';let a='';for(let i=0;i<16;i++){const v=m.data[off+i];b+='<span>'+v.toString(16).padStart(2,'0')+'</span>';a+=(v>=32&&v<127)?String.fromCharCode(v):'.';}b+='</div><span class="hexascii">'+a+'</span></div>';rows.push(b);}document.getElementById('eepromview').innerHTML=rows.join('');}
+async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
+async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diag').innerHTML=h;}
+async function loadEvents(){const e=await get('/api/events');document.getElementById('events').textContent=JSON.stringify(e,null,2);}
+async function loadDmesg(){const d=await get('/api/dmesg');document.getElementById('dmesg').textContent=d.text;}
+async function loadSystem(){const s=await get('/api/system');document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
+async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});document.getElementById('rawresult').textContent=JSON.stringify(r,null,2);}
+function refresh(){loadMap();loadMailbox();loadEeprom();loadDiag();loadEvents();loadDmesg();loadSystem();}
+const es=new EventSource('/api/stream');
+es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){}};
+es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};
+setInterval(()=>{document.getElementById('conn').textContent='live';},5000);
+window.addEventListener('load',()=>{refresh();});
+</script>
+</body>
+</html>
+PY
+echo done

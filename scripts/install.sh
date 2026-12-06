@@ -23,6 +23,9 @@ case "${1:-}" in
         OVERLAY=at32f421-w1-400k
         OVERLAY_SRC="$ROOT/overlays/at32f421-w1-400k.dts"
         ;;
+    --web)
+        WEB=1
+        ;;
 esac
 
 echo "== build =="
@@ -39,6 +42,25 @@ install -D -m 0644 "$ROOT/systemd/1wirefs.service" /etc/systemd/system/1wirefs.s
 systemctl daemon-reload
 systemctl enable at32f421-w1.service
 systemctl enable 1wirefs.service
+
+if [ "${WEB:-0}" = "1" ]; then
+    echo "== web console =="
+    install -D -m 0755 "$ROOT/web/at32w1web.py" /usr/local/sbin/at32w1web.py
+    install -D -m 0644 "$ROOT/web/index.html" /usr/local/share/at32w1web/index.html
+    install -D -m 0644 "$ROOT/systemd/at32f421-web.service" /etc/systemd/system/at32f421-web.service
+    if [ ! -f /etc/at32f421-web.conf ]; then
+        cat > /etc/at32f421-web.conf <<'EOF'
+AT32WEB_PORT=8080
+AT32WEB_BIND=0.0.0.0
+AT32WEB_BUS=3
+AT32WEB_ADDR=0x42
+AT32WEB_TOKEN=
+EOF
+    fi
+    systemctl daemon-reload
+    systemctl enable at32f421-web.service
+    echo "web console installed; open http://<host>:8080"
+fi
 
 if [ -n "$OVERLAY" ]; then
     echo "== device-tree overlay: $OVERLAY =="

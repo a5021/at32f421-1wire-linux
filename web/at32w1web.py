@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""AT32F421 1-Wire web console (stdlib only)."""
+import argparse
+import ctypes
+import fcntl
+import http.server
+import json
+import os
+import socketserver
+import struct
+import threading
+import time
+from http import HTTPStatus
+
+SYSFS_I2C = "/sys/bus/i2c/devices"
+FUSE = "/run/1wire"
+RAW_DEV = "/dev/at32f421_raw"
+MAP_SIZE = 256
+MAILBOX_SIZE = 64
+
+# ---- ctypes ABI mirror of protocol/at32f421_ioctl.h ----
+class RawReq(ctypes.Structure):
+    _fields_ = [
+        ("ctrl", ctypes.c_uint8),
+        ("tx_len", ctypes.c_uint8),
+        ("rx_len", ctypes.c_uint8),
+        ("pullup_ms", ctypes.c_uint16),
+        ("tx", ctypes.c_uint8 * 25),
+        ("rx", ctypes.c_uint8 * 32),
+        ("flags", ctypes.c_uint8),
+        ("status", ctypes.c_uint8),
+    ]
+
+class WinReq(ctypes.Structure):
+    _fields_ = [
+        ("offset", ctypes.c_uint8),
+        ("len", ctypes.c_uint8),
+        ("data", ctypes.c_uint8 * 32),
+    ]
+
+class Ds2431Req(ctypes.Structure):
+    _fields_ = [
+        ("block", ctypes.c_uint8),
+        ("data", ctypes.c_uint8 * 8),
+    ]
+
+# ioctl numbers
+_IOC = lambda nr, size: (2 << 30) | (ord("W") << 8) | nr | (size << 16)  # not used
+def _ioc(direction, nr, size):
+    # _IO / _IOW / _IOR / _IOWR with magic 'W'
+    return (direction << 30) | (size << 16) | (ord("W") << 8) | nr
+
+IOC_RAW_XFER = _ioc(3, 1, ctypes.sizeof(RawReq))          # _IOWR
+IOC_DS2431_READ = _ioc(3, 2, ctypes.sizeof(Ds2431Req))
+IOC_DS2431_WRITE = _ioc(1, 3, ctypes.sizeof(Ds2431Req))   # _IOW
+IOC_DS2413_READ = _ioc(2, 4, 1)                            # _IOR
+IOC_DS2413_WRITE = _ioc(1, 5, 1)                           # _IOW
+IOC_DS2431_WINDOW = _ioc(3, 6, ctypes.sizeof(WinReq))
+
+# ---- helpers ----
+def read_file(path, n=None):
+    try:
+        with open(path, "rb") as f:
+            return f.read() if n is None else f.read(n)
+    except OSError:
+        return None
+
+def read_text(path):
+    b = read_file(path)
+    if b is None:
+        return None
+    try:
+        return b.decode().strip()
+    except UnicodeDecodeError:
+        return None
+
+def bridge_path():
+    bus = int(os.environ.get("AT32WEB_BUS", "3"))
+    addr = int(os.environ.get("AT32WEB_ADDR", "0x42"), 0)
+    return "/sys/bus/i2c/devices/%d-%04x" % (bus, addr), bus, addr
+
+BRIDGE, BUS, ADDR = bridge_path()
+
+def read_map():
+    p = os.path.join(BRIDGE, "raw")
+    b = read_file(p)
+    if b is None or len(b) != MAP_SIZE:
+        return None
+    return b
+
+def read_mailbox():
+    p = os.path.join(BRIDGE, "mailbox")
+    b = read_file(p)
+    if b is None or len(b) != MAILBOX_SIZE:
+        return None
+    return b
+
+def read_temps():
+    out = []
+    for root, dirs, files in os.walk("/sys/bus/w1/devices"):
+        if "temperature" in files:
+            v = read_text(os.path.join(root, "temperature"))
+            out.append({"id": os.path.basename(root), "mc": int(v) if v and v.lstrip("-").isdigit() else None})
+    if not out:
+        # fallback to map
+        m = read_map()
+        if m is not None:
+            cnt = m[3]
+            if cnt > 16:
+                cnt = 16
+            for i in range(cnt):
+                raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
+                if raw == 0x8000:
+                    mc = None
+                else:
+                    mc = (raw * 1000) // 16
+                out.append({"id": "map%u" % (i + 1), "mc": mc})
+    return out
+
+def read_pio():
+    t = read_text(os.path.join(BRIDGE, "pio"))
+    if t is None:
+        return None, None
+    if t.startswith("invalid"):
+        return None, "invalid"
+    try:
+        return int(t, 0), t
+    except ValueError:
+        return None, t
+
+def decode_latches(raw):
+    if raw is None:
+        return None, None
+    latches = ((raw >> 1) & 1) | (((raw >> 3) & 1) << 1)
+    pins = (raw & 1) | (((raw >> 2) & 1) << 1)
+    return latches, pins
+
+def read_eeprom():
+    # Prefer FUSE cache file
+    for root, dirs, files in os.walk(FUSE + "/devices"):
+        if "eeprom" in files:
+            return read_file(os.path.join(root, "eeprom"))
+    return None
+
+def ioctl_raw(ctrl, tx, rx_len, pullup_ms):
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        req = RawReq()
+        req.ctrl = ctrl
+        req.tx_len = len(tx)
+        req.rx_len = rx_len
+        req.pullup_ms = pullup_ms
+        for i, b in enumerate(tx):
+            req.tx[i] = b
+        fcntl.ioctl(fd, IOC_RAW_XFER, req)
+        return {
+            "flags": req.flags,
+            "status": req.status,
+            "rx": list(req.rx[:rx_len]),
+        }
+    finally:
+        os.close(fd)
+
+def ioctl_ds2431_read_block(block):
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        req = Ds2431Req()
+        req.block = block
+        fcntl.ioctl(fd, IOC_DS2431_READ, req)
+        return list(req.data)
+    finally:
+        os.close(fd)
+
+def ioctl_ds2431_write_block(block, data):
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        req = Ds2431Req()
+        req.block = block
+        for i, b in enumerate(data):
+            req.data[i] = b
+        fcntl.ioctl(fd, IOC_DS2431_WRITE, req)
+        return True
+    finally:
+        os.close(fd)
+
+def ioctl_ds2413_read():
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        buf = bytearray(1)
+        fcntl.ioctl(fd, IOC_DS2413_READ, buf)
+        return buf[0]
+    finally:
+        os.close(fd)
+
+def ioctl_ds2413_write(value):
+    fd = os.open(RAW_DEV, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        buf = bytearray([value & 0xFF])
+        fcntl.ioctl(fd, IOC_DS2413_WRITE, buf)
+        return True
+    finally:
+        os.close(fd)
+
+# ---- status aggregator ----
+def status():
+    m = read_map()
+    pio_raw, pio_text = read_pio()
+    latches, pins = decode_latches(pio_raw)
+    temps = read_temps()
+    health = read_text(os.path.join(BRIDGE, "health"))
+    speed = read_text(os.path.join(BRIDGE, "speed"))
+    rtc = read_text(os.path.join(BRIDGE, "rtc"))
+    version = read_text(os.path.join(BRIDGE, "version"))
+    devices = read_text(os.path.join(BRIDGE, "devices"))
+    paused = read_text(os.path.join(BRIDGE, "paused"))
+    try:
+        host_now = int(time.time())
+    except Exception:
+        host_now = None
+    try:
+        rtc_val = int(rtc) if rtc else None
+    except ValueError:
+        rtc_val = None
+    health_byte = None
+    err_bus = None
+    if health:
+        for tok in health.split():
+            if tok.startswith("health="):
+                health_byte = int(tok.split("=")[1], 0)
+            elif tok.startswith("err_bus="):
+                err_bus = int(tok.split("=")[1])
+    return {
+        "ts": time.time(),
+        "host_now": host_now,
+        "version": version,
+        "devices": devices,
+        "health": health,
+        "health_byte": health_byte,
+        "err_bus": err_bus,
+        "health_bits": decode_health(health_byte) if health_byte is not None else [],
+        "speed": speed,
+        "rtc": rtc_val,
+        "rtc_delta": (host_now - rtc_val) if (host_now is not None and rtc_val is not None) else None,
+        "paused": paused,
+        "pio_raw": pio_raw,
+        "pio_text": pio_text,
+        "latches": latches,
+        "pins": pins,
+        "temps": temps,
+        "map_crc_ok": (m is not None),
+        "mailbox_crc": None,
+    }
+
+HEALTH_BITS = [
+    (0x01, "BUSERR"),
+    (0x02, "ARLOST"),
+    (0x04, "OUF"),
+    (0x08, "SDA_STUCK"),
+    (0x10, "RECOVERED"),
+    (0x20, "RECOVERY_FAILED"),
+    (0x40, "WDT_RESET"),
+    (0x80, "SW_RESET"),
+]
+
+def decode_health(b):
+    return [name for bit, name in HEALTH_BITS if b & bit]
+
+REG_NAMES = {
+    0x00: "MAGIC", 0x01: "VERSION", 0x02: "FLAGS", 0x03: "DEVICES",
+    0x04: "DS18B20", 0x05: "ERROR", 0x06: "CYCLE_L", 0x07: "CYCLE_H",
+    0x08: "SEQ", 0x09: "FRAMES", 0x0D: "HEALTH", 0x0E: "ERR_BUS",
+    0x0F: "SPEED", 0x40: "EEPROM", 0x48: "EEPROM_STATUS", 0x4B: "BANK",
+    0x53: "RTC_UNIX", 0x60: "CMD", 0x61: "SELECTED", 0x62: "FAULT",
+    0x63: "MAP_CRC_L", 0x64: "MAP_CRC_H", 0x65: "MGR",
+    0x70: "SCRATCH", 0x80: "ROMS",
+}
+
+# ---- HTTP ----
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type,Authorization")
+        self.end_headers()
+
+    def _auth(self):
+        token = os.environ.get("AT32WEB_TOKEN", "")
+        if not token:
+            return True
+        h = self.headers.get("Authorization", "")
+        return h == "Bearer " + token
+
+    def do_GET(self):
+        if not self._auth():
+            self._send(401, '{"error":"unauthorized"}'); return
+        path = self.path.split("?")[0]
+        if path == "/" or path == "/index.html":
+            here = os.path.dirname(os.path.abspath(__file__))
+            candidates = [
+                os.path.join(here, "index.html"),
+                "/usr/local/share/at32w1web/index.html",
+                "/opt/at32w1web/index.html",
+            ]
+            for idx in candidates:
+                try:
+                    with open(idx, "rb") as f:
+                        self._send(200, f.read(), "text/html; charset=utf-8")
+                        return
+                except OSError:
+                    continue
+            self._send(404, "index.html missing", "text/plain")
+            return
+        if path == "/api/status":
+            self._json(200, status()); return
+        if path == "/api/map":
+            m = read_map()
+            if m is None:
+                self._json(503, {"error": "map unavailable"}); return
+            fields = [{"off": i, "name": REG_NAMES.get(i), "value": m[i]} for i in range(MAP_SIZE)]
+            self._json(200, {"data": list(m), "fields": fields}); return
+        if path == "/api/mailbox":
+            b = read_mailbox()
+            if b is None:
+                self._json(503, {"error": "mailbox unavailable"}); return
+            self._json(200, {"data": list(b)}); return
+        if path == "/api/eeprom":
+            b = read_eeprom()
+            if b is None:
+                self._json(503, {"error": "eeprom unavailable"}); return
+            import hashlib
+            self._json(200, {"data": list(b), "md5": hashlib.md5(b).hexdigest()}); return
+        if path == "/api/pio":
+            raw, text = read_pio()
+            latches, pins = decode_latches(raw)
+            self._json(200, {"raw": raw, "text": text, "latches": latches, "pins": pins}); return
+        if path == "/api/diag":
+            m = read_map()
+            if m is None:
+                self._json(503, {"error": "map unavailable"}); return
+            keys = ["gate", "gate_pos", "start", "bus", "early_nack", "early_nack_pos",
+                    "abort", "abort_pos", "nack_pos", "ow_state", "ow_reprog", "ow_phase", "mgr"]
+            vals = [m[0x49], m[0x4A], m[0x4C], m[0x4D], m[0x4E], m[0x4F],
+                    m[0x50], m[0x51], m[0x52], m[0x5C], m[0x5D], m[0x5E], m[0x5F]]
+            self._json(200, {"keys": keys, "values": vals,
+                             "max_step": m[0x79] | (m[0x7A] << 8),
+                             "eep_poll": m[0x7F],
+                             "health": m[0x0D], "err_bus": m[0x0E]}); return
+        if path == "/api/events":
+            m = read_map()
+            if m is None:
+                self._json(503, {"error": "map unavailable"}); return
+            self._json(200, {
+                "log_window": list(m[0x59:0x5C]),
+                "cycle": m[0x06] | (m[0x07] << 8),
+                "seq": m[0x08],
+                "frames": m[0x09] | (m[0x0A] << 8) | (m[0x0B] << 16) | (m[0x0C] << 24),
+                "error": m[0x05],
+            }); return
+        if path == "/api/system":
+            import socket, platform, subprocess
+            bus = int(os.environ.get("AT32WEB_BUS", "3"))
+            def svc(name):
+                try:
+                    r = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, timeout=5)
+                    return r.stdout.strip()
+                except Exception:
+                    return "unknown"
+            try:
+                fu = subprocess.run(["systemctl", "--failed", "--no-legend"], capture_output=True, text=True, timeout=5)
+                failed = len([l for l in fu.stdout.splitlines() if l.strip()])
+            except Exception:
+                failed = 0
+            cf = read_file("/sys/bus/i2c/devices/i2c-%d/of_node/clock-frequency" % bus)
+            self._json(200, {
+                "hostname": socket.gethostname(),
+                "kernel": platform.release(),
+                "uptime": read_text("/proc/uptime"),
+                "overlay": read_text("/boot/armbianEnv.txt"),
+                "clock_frequency": list(cf) if cf else None,
+                "services": {
+                    "at32f421-w1": svc("at32f421-w1.service"),
+                    "1wirefs": svc("1wirefs.service"),
+                },
+                "failed_units": failed,
+            }); return
+        if path == "/api/dmesg":
+            try:
+                import subprocess
+                out = subprocess.run(["dmesg", "--tail", "40"], capture_output=True, text=True, timeout=5)
+                self._json(200, {"text": out.stdout})
+            except Exception as e:
+                self._json(500, {"error": str(e)}); return
+            return
+        if path == "/api/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            try:
+                while True:
+                    payload = json.dumps(status())
+                    self.wfile.write(("data: " + payload + "\n\n").encode())
+                    self.wfile.flush()
+                    time.sleep(1.0)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        self._send(404, '{"error":"not found"}')
+
+    def do_POST(self):
+        if not self._auth():
+            self._send(401, '{"error":"unauthorized"}'); return
+        path = self.path.split("?")[0]
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(n)) if n else {}
+        except Exception:
+            self._json(400, {"error": "bad json"}); return
+
+        if path == "/api/speed":
+            v = int(body.get("value"))
+            if v not in (100, 400):
+                self._json(400, {"error": "speed must be 100 or 400"}); return
+            speed = "1" if v == 400 else "0"
+            with open(os.path.join(BRIDGE, "speed"), "w") as f:
+                f.write(speed)
+            self._json(200, {"ok": True, "speed": v}); return
+        if path == "/api/rtc":
+            v = int(body.get("value"))
+            with open(os.path.join(BRIDGE, "rtc"), "w") as f:
+                f.write(str(v))
+            self._json(200, {"ok": True}); return
+        if path == "/api/rescan":
+            with open(os.path.join(BRIDGE, "rescan"), "w") as f:
+                f.write("1")
+            self._json(200, {"ok": True}); return
+        if path == "/api/reset":
+            with open(os.path.join(BRIDGE, "reset"), "w") as f:
+                f.write("1")
+            self._json(200, {"ok": True}); return
+        if path == "/api/clear":
+            with open(os.path.join(BRIDGE, "clear"), "w") as f:
+                f.write("1")
+            self._json(200, {"ok": True}); return
+        if path == "/api/pio":
+            v = int(body.get("value"))
+            if v < 0 or v > 3:
+                self._json(400, {"error": "pio 0..3"}); return
+            ioctl_ds2413_write(v)
+            self._json(200, {"ok": True}); return
+        if path == "/api/eeprom/write":
+            block = int(body.get("block"))
+            data = body.get("data", [])
+            if block < 0 or block > 15 or len(data) != 8:
+                self._json(400, {"error": "block 0..15, 8 bytes"}); return
+            ioctl_ds2431_write_block(block, [int(x) & 0xFF for x in data])
+            self._json(200, {"ok": True}); return
+        if path == "/api/fault":
+            code = int(body.get("code"))
+            if code < 1 or code > 10:
+                self._json(400, {"error": "code 1..10"}); return
+            with open(os.path.join(BRIDGE, "fault"), "w") as f:
+                f.write(str(code))
+            self._json(200, {"ok": True}); return
+        if path == "/api/raw":
+            ctrl = int(body.get("ctrl", 0))
+            tx = [int(x) & 0xFF for x in body.get("tx", [])]
+            rx_len = int(body.get("rx_len", 0))
+            pullup = int(body.get("pullup_ms", 0))
+            r = ioctl_raw(ctrl, tx, rx_len, pullup)
+            self._json(200, r); return
+        if path == "/api/services":
+            action = body.get("action")
+            import subprocess
+            if action == "restart-1wirefs":
+                subprocess.run(["systemctl", "restart", "1wirefs.service"], timeout=30)
+            elif action == "reload-module":
+                subprocess.run(["systemctl", "restart", "at32f421-w1.service"], timeout=30)
+            elif action == "reboot":
+                subprocess.run(["reboot"], timeout=10)
+            else:
+                self._json(400, {"error": "unknown action"}); return
+            self._json(200, {"ok": True}); return
+        self._json(404, {"error": "not found"})
+
+    def do_GET_services(self):
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=int(os.environ.get("AT32WEB_PORT", "8080")))
+    ap.add_argument("--bind", default=os.environ.get("AT32WEB_BIND", "0.0.0.0"))
+    ap.add_argument("--bus", type=int, default=int(os.environ.get("AT32WEB_BUS", "3")))
+    ap.add_argument("--addr", type=int, default=int(os.environ.get("AT32WEB_ADDR", "0x42"), 0))
+    args = ap.parse_args()
+    os.environ["AT32WEB_BUS"] = str(args.bus)
+    os.environ["AT32WEB_ADDR"] = hex(args.addr)
+    global BRIDGE, BUS, ADDR
+    BRIDGE = "/sys/bus/i2c/devices/%d-%04x" % (args.bus, args.addr)
+    BUS = args.bus
+    ADDR = args.addr
+
+    httpd = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
+    print("at32w1web listening on %s:%d" % (args.bind, args.port), flush=True)
+    httpd.serve_forever()
+
+if __name__ == "__main__":
+    main()

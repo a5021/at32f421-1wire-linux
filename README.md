@@ -164,7 +164,25 @@ hexdump -C /run/1wire/bridge/raw
 - `bridge/speed`, `bridge/rtc`, `bridge/rescan` and `bridge/reset` are
   writable.
 
-## Hardware-in-the-loop tests
+## Web console (optional)
+
+`web/at32w1web.py` is a zero-dependency Python daemon that serves a live
+dashboard and control panel on port 8080:
+
+```sh
+sudo ./scripts/install.sh --web
+# then open http://<host>:8080
+```
+
+It reads the sysfs/ioctl ABI and exposes everything down to the register
+bits: temperatures, DS2413 latches/pins, the 256-byte register map, the
+64-byte raw mailbox, the DS2431 EEPROM (with a block write editor), the
+diagnostics and event-log registers, raw 1-Wire transactions, fault
+injection and service controls.  Live updates arrive over Server-Sent
+Events; no build step or external assets are required.
+
+Configuration: `/etc/at32f421-web.conf` (port, bind address, bus, addr,
+optional bearer token).  The service is `at32f421-web.service`.
 
 `tests/hil/` runs on the target and covers the deployed stack:
 

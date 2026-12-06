@@ -30,6 +30,7 @@
 #define AT32_I2C_RETRIES        3
 #define AT32_MAP_CACHE_MS_DEF   100
 #define AT32_PULLUP_MAX_MS      10000
+#define FAULT_UNLOCK_KEY        0xA5u
 
 struct at32f421 {
 	struct i2c_client *client;
@@ -40,6 +41,7 @@ struct at32f421 {
 	 * driver uses two ordinary transfers and must keep them atomic here. */
 	struct mutex io_lock;
 	struct bin_attribute raw_attr;
+	struct bin_attribute mailbox_attr;
 	struct miscdevice misc;
 	u8 map[AT32_MAP_SIZE];
 	unsigned long map_ts;
@@ -690,6 +692,33 @@ static ssize_t clear_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_WO(clear);
 
+static ssize_t fault_store(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u32 value;
+	u8 key = FAULT_UNLOCK_KEY;
+	u8 code;
+	int ret;
+
+	ret = kstrtou32(buf, 0, &value);
+	if (ret)
+		return ret;
+	if (value < 1 || value > 10)
+		return -EINVAL;
+	code = (u8)value;
+
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_FAULT, &key, 1);
+	if (!ret)
+		ret = at32_write_retry(d, REG_FAULT, &code, 1);
+	at32_map_invalidate(d);
+	mutex_unlock(&d->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(fault);
+
 static ssize_t at32_raw_read(struct file *filp, struct kobject *kobj,
 			     const struct bin_attribute *attr, char *buf,
 			     loff_t off, size_t count)
@@ -708,6 +737,31 @@ static ssize_t at32_raw_read(struct file *filp, struct kobject *kobj,
 	return count;
 }
 
+static ssize_t at32_mailbox_read(struct file *filp, struct kobject *kobj,
+				 const struct bin_attribute *attr, char *buf,
+				 loff_t off, size_t count)
+{
+	struct device *dev = kobj_to_dev(kobj);
+	struct at32f421 *d = dev_get_drvdata(dev);
+	u8 bank = 1;
+	int ret;
+
+	if (off >= REG_RAW_MB_SIZE)
+		return 0;
+	if (off + count > REG_RAW_MB_SIZE)
+		count = REG_RAW_MB_SIZE - off;
+
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_BANK, &bank, 1);
+	if (!ret)
+		ret = at32_read_retry(d, (u8)(REG_RAW_BASE + off), buf, count);
+	bank = 0;
+	(void)at32_write_retry(d, REG_BANK, &bank, 1);
+	mutex_unlock(&d->lock);
+	return ret ? ret : count;
+}
+
 static struct attribute *at32_attrs[] = {
 	&dev_attr_version.attr,
 	&dev_attr_devices.attr,
@@ -719,6 +773,7 @@ static struct attribute *at32_attrs[] = {
 	&dev_attr_rescan.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_clear.attr,
+	&dev_attr_fault.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(at32);
@@ -800,10 +855,21 @@ static int at32_probe(struct i2c_client *client)
 		return ret;
 	}
 
+	sysfs_bin_attr_init(&d->mailbox_attr);
+	d->mailbox_attr.attr.name = "mailbox";
+	d->mailbox_attr.attr.mode = 0444;
+	d->mailbox_attr.size = REG_RAW_MB_SIZE;
+	d->mailbox_attr.read = at32_mailbox_read;
+	ret = sysfs_create_bin_file(&client->dev.kobj, &d->mailbox_attr);
+	if (ret) {
+		dev_err(&client->dev, "sysfs mailbox attr failed: %d\n", ret);
+		goto err_remove_bin;
+	}
+
 	ret = sysfs_create_groups(&client->dev.kobj, at32_groups);
 	if (ret) {
 		dev_err(&client->dev, "sysfs group failed: %d\n", ret);
-		goto err_remove_bin;
+		goto err_remove_mailbox;
 	}
 
 	d->misc.minor = MISC_DYNAMIC_MINOR;
@@ -822,6 +888,8 @@ static int at32_probe(struct i2c_client *client)
 
 err_remove_group:
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
+err_remove_mailbox:
+	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 err_remove_bin:
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
 	return ret;
@@ -833,6 +901,7 @@ static void at32_remove(struct i2c_client *client)
 
 	misc_deregister(&d->misc);
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
+	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
 }
 
