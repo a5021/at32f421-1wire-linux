@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/sysfs.h>
+#include <linux/timekeeping.h>
 #include <linux/uaccess.h>
 
 #include "at32f421_regs.h"
@@ -623,6 +624,32 @@ ATTRIBUTE_GROUPS(at32);
 /* probe / remove                                                      */
 /* ------------------------------------------------------------------ */
 
+static void at32_rtc_sync(struct at32f421 *d)
+{
+	u32 now = (u32)ktime_get_real_seconds();
+	u32 rtc = (u32)d->map[REG_RTC_UNIX] |
+		  ((u32)d->map[REG_RTC_UNIX + 1u] << 8) |
+		  ((u32)d->map[REG_RTC_UNIX + 2u] << 16) |
+		  ((u32)d->map[REG_RTC_UNIX + 3u] << 24);
+	u8 raw[4];
+	s32 diff;
+
+	/* A cold bridge has no RTC battery; keep a battery-backed value if it
+	 * is already close to the host clock. */
+	if (now < 1600000000u)
+		return;
+	diff = (s32)(now - rtc);
+	if (rtc != 0u && diff > -60 && diff < 60)
+		return;
+
+	raw[0] = (u8)(now & 0xFFu);
+	raw[1] = (u8)((now >> 8) & 0xFFu);
+	raw[2] = (u8)((now >> 16) & 0xFFu);
+	raw[3] = (u8)((now >> 24) & 0xFFu);
+	if (!at32_write_retry(d, REG_RTC_UNIX, raw, sizeof(raw)))
+		dev_info(&d->client->dev, "bridge RTC synced to %u\n", now);
+}
+
 static int at32_probe(struct i2c_client *client)
 {
 	struct at32f421 *d;
@@ -657,6 +684,7 @@ static int at32_probe(struct i2c_client *client)
 		dev_err(&client->dev, "bridge map read failed: %d\n", ret);
 		return ret;
 	}
+	at32_rtc_sync(d);
 
 	sysfs_bin_attr_init(&d->raw_attr);
 	d->raw_attr.attr.name = "raw";

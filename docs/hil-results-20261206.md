@@ -189,3 +189,26 @@ Production 100 kHz overlay:
 
 The target is left on the 400 kHz production overlay, bridge speed 400,
 services active.
+
+## Final 10-minute soak (after cache, RTC sync and write support)
+
+12 threads, measured 400.0 kHz, production overlay:
+
+- **776,317 operations, 0 functional errors**;
+- final 100 map reads: 0 failures;
+- no new dmesg errors, 0 failed units;
+- FUSE RSS 1944 -> 2168 KB (+11.5 %);
+- bridge `health=0x11`, `err_bus=3`: three controller-level BUSERR events
+  were latched during the run and all were recovered by the driver; none
+  produced a data error.
+
+| Workload | samples | p50 | p99 | max |
+|---|---:|---:|---:|---:|
+| map (256 B) | 69,736 | 47.7 ms | 72.2 ms | 95.8 ms |
+| all temps (7 files, 200 ms cache) | 131,508 | 11.0 ms | 71.9 ms | 93.7 ms |
+| state | 12,099 | 95.8 ms | 124.9 ms | 139.5 ms |
+| cached EEPROM | 500,000 | 0.80 ms | 4.0 ms | 1377 ms (cold) |
+
+RTC sync was verified separately: writing `946684800` (2000-01-01) and
+rebinding the i2c client made the driver set the bridge RTC back to the host
+time (`bridge RTC synced to ...` in dmesg).

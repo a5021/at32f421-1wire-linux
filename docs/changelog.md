@@ -22,6 +22,10 @@
   subsequent ~0.3 s); FUSE `eeprom` is writable again and HIL covers both
   raw and FUSE writes.
 - Firmware `v0.8.1`.
+- Driver syncs the bridge RTC from host time at probe when it is unset or
+  more than 60 s off.
+- Final 10-minute soak: 776,317 operations, 0 functional errors; 3 recovered
+  controller BUSERR events, no data errors; temp p50 11 ms.
 - Final 400 kHz HIL: 39/39 checks; 100 kHz driver+FUSE: 15/15; 1000/1000
   map reads on the final setup.
 - See `docs/hil-results-20261206.md`.

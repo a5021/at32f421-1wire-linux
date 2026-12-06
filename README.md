@@ -31,7 +31,8 @@ register-map version `0x08`.
 | DS2413 | two-channel PIO | `state` (read), `output` (write 0..3) |
 
 **Status:** temperatures, DS2431 EEPROM read/write, DS2413 PIO, bridge
-controls and 400 kHz mode are stable.
+controls and 400 kHz mode are stable.  The driver sets the bridge RTC from
+host time at probe when it is unset or more than 60 s off.
 
 ## Architecture
 
