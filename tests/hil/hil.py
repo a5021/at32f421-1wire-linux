@@ -332,6 +332,7 @@ def suite_direct(s):
         magic = i2c.read_reg(0x00, 1)[0]
         s.check("D01", "probe/magic", magic == 0x5A, "0x%02x" % magic,
                 int((time.monotonic() - t0) * 1000))
+        base_speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
         t0 = time.monotonic()
         ver = i2c.read_reg(reg("REG_VERSION"), 1)[0]
         s.check("D02", "version", ver == D["AT32_MAP_VERSION"], "%d" % ver,
@@ -373,7 +374,7 @@ def suite_direct(s):
         def d07():
             i2c.write_reg(reg("REG_SPEED"), [2])
             speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
-            i2c.write_reg(reg("REG_SPEED"), [0])
+            i2c.write_reg(reg("REG_SPEED"), [base_speed])
             return speed in (0, 1), "speed=%d" % speed
         s.run("D07", "invalid speed rejected", d07)
 
@@ -431,7 +432,7 @@ def suite_direct(s):
                 speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
                 m, why = read_map_valid(i2c)
             finally:
-                i2c.write_reg(reg("REG_SPEED"), [0])
+                i2c.write_reg(reg("REG_SPEED"), [base_speed])
                 time.sleep(0.2)
             return speed == 1 and m is not None, \
                 "speed=%d %s" % (speed, why if m is None else "map ok")
@@ -582,12 +583,19 @@ def suite_driver(s):
         s.run("V25", "sysfs pio", d25)
 
         def d26():
+            with open(SYSFS + "/speed") as fh:
+                speed = fh.read().strip()
             with open(SYSFS + "/reset", "w") as fh:
                 fh.write("1")
             time.sleep(3.0)
             with open(SYSFS + "/version") as fh:
                 v = int(fh.read().strip())
-            return v == D["AT32_MAP_VERSION"], "version=%d" % v
+            # The bridge reset returns the speed register to its default; put
+            # the bench back on the speed the suite started with.
+            with open(SYSFS + "/speed", "w") as fh:
+                fh.write(speed)
+            time.sleep(0.3)
+            return v == D["AT32_MAP_VERSION"], "version=%d speed=%s" % (v, speed)
         s.run("V26", "bridge reset recovery", d26)
 
         def d27():

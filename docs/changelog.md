@@ -32,6 +32,8 @@
   400 kHz suite is now 41/41.
 - README documents the `health` bits and the rare, recovered BUSERR under
   dense 400 kHz load.
+- HIL restores the starting bridge speed after the reset test, so a full
+  400 kHz run no longer drops the rest of the suite to 100 kHz.
 - Final 10-minute soak: 776,317 operations, 0 functional errors; 3 recovered
   controller BUSERR events, no data errors; temp p50 11 ms.
 - Final 400 kHz HIL: 39/39 checks; 100 kHz driver+FUSE: 15/15; 1000/1000
