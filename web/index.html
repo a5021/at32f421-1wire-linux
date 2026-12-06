@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AT32F421 1-Wire Console v0.10.4</title>
+<title>AT32F421 1-Wire Console v0.10.7</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;background:#0b0f14;color:#d6e2ee;font-size:13px}
@@ -359,8 +359,9 @@ async function loadSystem(){const s=await get('/api/system');document.getElement
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});document.getElementById('rawresult').textContent=JSON.stringify(r,null,2);}
 function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
 const es=new EventSource('/api/stream');
-es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){}};
+es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){document.getElementById('conn').textContent='JS error: '+err;console.error(err);}};
 es.onerror=()=>{document.getElementById('conn').textContent='disconnected';};
+window.onerror=(msg,src,line)=>{document.getElementById('conn').textContent='ERR: '+msg+' (line '+line+')';console.error(msg,src,line);};
 setInterval(()=>{document.getElementById('conn').textContent='live';},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
 window.addEventListener('load',()=>{refresh();});
