@@ -2,6 +2,13 @@
 
 ## 2026-12-06
 
+### Visual config-byte editor (0.10.28)
+- DS18B20 tab: the config byte is now edited visually — a resolution
+  selector (9/10/11/12-bit) plus per-bit checkboxes (bits 0-4 and 7 locked
+  to their reserved values), with a live `0x..` readout.  Both controls
+  stay in sync.
+- Verified in Chromium: resolution select, bit toggles, locked bits.
+
 ### DS18B20 scratchpad editing (0.10.27)
 - Web: DS18B20 tab now has an editor (TH / TL / config) with "Write RAM"
   (0x4E) and "Write + Save" (0x4E then 0x48 with strong pullup) per sensor.

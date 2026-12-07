@@ -34,7 +34,7 @@ CRITICAL = (
     "renderStatus", "loadPio", "renderPioSwitches", "initPioSwitches",
     "applyLatch", "selectLatch", "toggleLatch", "renderDs18b20",
     "loadDs18b20", "bindHexTips", "populateDs18Select", "fillDs18Inputs",
-    "writeDs18b20",
+    "writeDs18b20", "syncAllFromBits", "syncAllFromRes",
 )
 
 

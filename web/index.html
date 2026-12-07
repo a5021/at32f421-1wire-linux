@@ -75,6 +75,9 @@ table{font-size:12px}
 .dstbl .ok{color:#4ade80;font-weight:bold}
 .dstbl .bad{color:#f87171;font-weight:bold}
 .dstbl .dim{color:#5a6f85}
+.cfgbits{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;font-size:12px}
+.cfgbit{display:flex;align-items:center;gap:2px}
+.cfgbit.locked{opacity:.55}
 pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* tablet */
@@ -232,9 +235,28 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <label>sensor <select id="ds18sel" onchange="fillDs18Inputs()"></select></label>
       <label>TH <input id="ds18th" size="4" value="75"></label>
       <label>TL <input id="ds18tl" size="4" value="70"></label>
-      <label>config <input id="ds18cfg" size="6" value="0x7f"></label>
+      <label>resolution
+        <select id="ds18res" onchange="syncAllFromRes()">
+          <option value="9">9-bit</option>
+          <option value="10">10-bit</option>
+          <option value="11">11-bit</option>
+          <option value="12" selected>12-bit</option>
+        </select>
+      </label>
+      <label>config <input id="ds18cfg" size="6" value="0x7f" readonly></label>
       <button onclick="writeDs18b20(false)">Write RAM</button>
       <button onclick="writeDs18b20(true)">Write + Save</button>
+    </div>
+    <div class="cfgbits">
+      <span>config bits:</span>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b7" disabled>7</label>
+      <label class="cfgbit"><input type="checkbox" id="ds18b6" onchange="syncAllFromBits()">6</label>
+      <label class="cfgbit"><input type="checkbox" id="ds18b5" onchange="syncAllFromBits()">5</label>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b4" disabled checked>4</label>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b3" disabled checked>3</label>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b2" disabled checked>2</label>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b1" disabled checked>1</label>
+      <label class="cfgbit locked"><input type="checkbox" id="ds18b0" disabled checked>0</label>
     </div>
     <div class="kv"><div class="k">write status</div><div class="v" id="ds18wstatus">-</div></div>
     <small>Write Scratchpad (0x4E) updates RAM; Copy Scratchpad (0x48) persists TH/TL/config to EEPROM (strong pullup).</small>
@@ -591,6 +613,20 @@ function renderDs18b20(d){
 }
 async function loadDs18b20(){try{const d=await get('/api/ds18b20');renderDs18b20(d);}catch(e){setText('ds18status','ERR: '+e);}}
 async function refreshDs18b20(){try{const r=await fetch('/api/ds18b20/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});renderDs18b20(await r.json());}catch(e){setText('ds18status','ERR: '+e);}}
+function syncAllFromBits(){
+  let cfg=0x1F;
+  if(document.getElementById('ds18b5').checked) cfg|=0x20;
+  if(document.getElementById('ds18b6').checked) cfg|=0x40;
+  document.getElementById('ds18cfg').value='0x'+cfg.toString(16).padStart(2,'0');
+  document.getElementById('ds18res').value=9+((cfg>>5)&3);
+}
+function syncAllFromRes(){
+  const res=+document.getElementById('ds18res').value;
+  const cfg=0x1F | ((res-9)<<5);
+  document.getElementById('ds18b5').checked=!!(cfg&0x20);
+  document.getElementById('ds18b6').checked=!!(cfg&0x40);
+  document.getElementById('ds18cfg').value='0x'+cfg.toString(16).padStart(2,'0');
+}
 function populateDs18Select(d){
   const sel=document.getElementById('ds18sel');
   if(!sel)return;
@@ -606,7 +642,8 @@ function fillDs18Inputs(){
   if(!s||!s.scratch)return;
   document.getElementById('ds18th').value=s.scratch.th;
   document.getElementById('ds18tl').value=s.scratch.tl;
-  document.getElementById('ds18cfg').value='0x'+s.scratch.config.toString(16).padStart(2,'0');
+  document.getElementById('ds18res').value=9+((s.scratch.config>>5)&3);
+  syncAllFromRes();
 }
 async function writeDs18b20(save){
   const rom=document.getElementById('ds18sel').value;
