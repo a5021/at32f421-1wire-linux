@@ -90,3 +90,11 @@ id.  Configuration: bind `0.0.0.0:19999`, `update every = 2`, dbengine with a
 64 MB ring (about one hour).  The console header links straight to the old
 dashboard's Sensors → temperature page, where the seven DS18B20 lines are
 labelled with their ROM ids.
+
+
+## Sensors tab
+
+The **Sensors** tab shows only the DS18B20 channels: one large card per
+sensor (ROM, temperature in 42 px, TH/TL, resolution, CRC) and a full-width
+seven-line trend chart.  History is kept in the browser (600 points at 2 s,
+about 20 minutes) and polling stops while the tab is inactive.

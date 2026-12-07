@@ -34,6 +34,7 @@ CRITICAL = (
     "renderStatus", "loadPio", "renderPioSwitches", "initPioSwitches",
     "applyLatch", "selectLatch", "toggleLatch", "renderDs18b20",
     "loadDs18b20", "bindHexTips", "syncRes", "saveDs18Row",
+    "loadSensors", "renderSensors", "drawSensorChart",
 )
 
 
@@ -81,8 +82,9 @@ function __el(id){
                  toggle:function(){},contains:function(){return false;}},
       addEventListener:function(){},
       getContext:function(){return {clearRect:function(){},
-        beginPath:function(){},moveTo:function(){},lineTo:function(){},
-        stroke:function(){}};}
+        setTransform:function(){},beginPath:function(){},moveTo:function(){},
+        lineTo:function(){},stroke:function(){},fillText:function(){},
+        arc:function(){},fill:function(){}};}
     };
   }
   return __els[id];
@@ -112,6 +114,9 @@ renderDs18b20({refreshing:false,ts:1,sensors:[{index:0,rom:'28-00',
 renderPioSwitches(3);
 toggleLatch(0,true);
 selectLatch(2);
+renderSensors({refreshing:false,ts:1,sensors:[{index:0,rom:'28-00',
+  temp_mc:25000,status:0,scratch:{temp_c:25,th:25,tl:15,config:127,
+  resolution:12,crc_ok:true,raw:[1,2,3,4,5,6,7,8,9]}}]});
 'ok';
 """
         ctx = MiniRacer()

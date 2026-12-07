@@ -2,6 +2,13 @@
 
 ## 2026-12-06
 
+### Sensors dashboard tab
+- New "Sensors" tab in the web console: seven large cards (ROM, big
+  temperature, TH/TL, resolution, CRC) plus a full-width 7-line trend chart.
+- Client-side history: 600 points at 2 s (about 20 minutes), polling stops
+  when the tab is not active.
+- Useful for a quick bench view without opening Netdata.
+
 ### Netdata dashboard
 - Installed Netdata 1.43 on the bench, bound to `0.0.0.0:19999`, 2 s update,
   64 MB dbengine ring (~1 h history).

@@ -75,6 +75,16 @@ table{font-size:12px}
 .dstbl .ok{color:#4ade80;font-weight:bold}
 .dstbl .bad{color:#f87171;font-weight:bold}
 .dstbl .dim{color:#5a6f85}
+.sensorcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.scard{background:#0e141b;border:1px solid #1f2a36;border-left:4px solid #7dd3fc;border-radius:6px;padding:12px 14px}
+.srom{font-size:11px;color:#7a8fa3;letter-spacing:.3px}
+.stemp{font-size:42px;font-weight:700;color:#e6f0fa;line-height:1.1;margin:4px 0}
+.stemp span{font-size:16px;color:#7a8fa3;margin-left:2px}
+.smeta{font-size:11px;color:#9fb3c8;margin-top:2px}
+.smeta.bad{color:#f87171}
+.smeta.ok{color:#4ade80}
+.slegend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:#9fb3c8;margin:6px 0}
+.slegend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
 .cfgbits{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;font-size:12px}
 .cfgbit{display:flex;align-items:center;gap:2px}
 .cfgbit.locked{opacity:.55}
@@ -124,6 +134,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 </header>
 <div class="tabs">
   <div class="tab active" data-tab="overview">Overview</div>
+  <div class="tab" data-tab="sensors">Sensors</div>
   <div class="tab" data-tab="map">Registers</div>
   <div class="tab" data-tab="mailbox">Mailbox</div>
   <div class="tab" data-tab="eeprom">EEPROM</div>
@@ -190,6 +201,15 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
   <div class="card" style="margin-top:10px">
     <h3>Temperature trend (last 5 min)</h3>
     <canvas id="chart"></canvas>
+  </div>
+</section>
+
+<section id="sensors">
+  <div class="sensorcards" id="sensorcards"></div>
+  <div class="card" style="margin-top:10px">
+    <h3>DS18B20 trend <span id="sensorhist" class="sw-state">-</span></h3>
+    <div class="slegend" id="sensorlegend"></div>
+    <canvas id="sensorchart" style="width:100%;height:320px;display:block"></canvas>
   </div>
 </section>
 
@@ -352,6 +372,7 @@ tabs.forEach(t=>t.addEventListener('click',()=>{
   if(bar)bar.scrollTo({left:Math.max(0,t.offsetLeft-8),behavior:'smooth'});
   refresh();
   if(t.dataset.tab==='pio')loadPio();
+  if(t.dataset.tab==='sensors')loadSensors();
 }));
 async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
 async function get(url){const r=await fetch(url);return r.json();}
@@ -387,6 +408,105 @@ function drawChart(){
     pts.forEach((p,k)=>{const x=(p.x-xmin)/(xmax-xmin)*W; const y=H-(p.y-ymin)/(ymax-ymin)*H; if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
     ctx.stroke();
   }
+}
+
+const SENSOR_COLORS=['#7dd3fc','#4ade80','#fbbf24','#f87171','#c084fc','#fb923c','#22d3ee','#a3e635'];
+let sensorHist={};
+let sensorLast=null;
+function sensorColor(i){return SENSOR_COLORS[i%SENSOR_COLORS.length];}
+
+async function loadSensors(){
+  try{const d=await get('/api/ds18b20');renderSensors(d);}
+  catch(e){setText('sensorhist','ERR: '+e);}
+}
+
+function renderSensors(d){
+  sensorLast=d;
+  const sensors=d.sensors||[];
+  const now=Date.now();
+  const cards=sensors.map((s,i)=>{
+    const color=sensorColor(i);
+    const temp=(s.temp_mc==null)?'—':(s.temp_mc/1000).toFixed(2);
+    const sp=s.scratch;
+    const meta=sp?('TH '+sp.th+' · TL '+sp.tl+' · '+sp.resolution+'-bit'):'no scratchpad';
+    const crc=sp?(sp.crc_ok?'CRC OK':'CRC BAD'):'not read';
+    const cls=(sp&&sp.crc_ok)?'ok':'bad';
+    return '<div class="scard" style="border-left-color:'+color+'">'+
+      '<div class="srom">'+s.rom+'</div>'+
+      '<div class="stemp">'+temp+'<span>°C</span></div>'+
+      '<div class="smeta">'+meta+'</div>'+
+      '<div class="smeta '+cls+'">'+crc+'</div></div>';
+  }).join('');
+  document.getElementById('sensorcards').innerHTML=cards||'<div class="smeta">no DS18B20 sensors</div>';
+
+  sensors.forEach(s=>{
+    if(s.temp_mc==null)return;
+    if(!sensorHist[s.rom])sensorHist[s.rom]=[];
+    const arr=sensorHist[s.rom];
+    const p={x:now,y:s.temp_mc/1000};
+    if(arr.length && now-arr[arr.length-1].x<1500)arr[arr.length-1]=p;
+    else arr.push(p);
+    while(arr.length>600)arr.shift();
+  });
+
+  document.getElementById('sensorlegend').innerHTML=sensors.map((s,i)=>
+    '<span><i style="background:'+sensorColor(i)+'"></i>'+s.rom+'</span>').join('');
+  const pts=sensors.length&&sensorHist[sensors[0].rom]?sensorHist[sensors[0].rom].length:0;
+  setText('sensorhist',sensors.length+' sensors · '+Math.round(pts*2/60*10)/10+' min');
+  drawSensorChart();
+}
+
+function drawSensorChart(){
+  const c=document.getElementById('sensorchart');
+  if(!c)return;
+  const dpr=window.devicePixelRatio||1;
+  const W=c.clientWidth||800,H=320;
+  c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);
+  const ctx=c.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H);
+  const sensors=(sensorLast&&sensorLast.sensors)||[];
+  const all=[];
+  sensors.forEach(s=>(sensorHist[s.rom]||[]).forEach(p=>all.push(p)));
+  if(!all.length){
+    ctx.fillStyle='#5a6f85';ctx.font='12px sans-serif';ctx.fillText('waiting for data…',12,24);
+    return;
+  }
+  let ymin=Infinity,ymax=-Infinity,xmin=Infinity,xmax=-Infinity;
+  all.forEach(p=>{ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);xmin=Math.min(xmin,p.x);xmax=Math.max(xmax,p.x);});
+  if(ymax-ymin<1){const m=(ymax+ymin)/2;ymin=m-0.5;ymax=m+0.5;}
+  else{const pad=(ymax-ymin)*0.1;ymin-=pad;ymax+=pad;}
+  if(xmax<=xmin)xmax=xmin+1000;
+  const L=46,R=12,T=12,B=26;
+  const x=(v)=>L+(v-xmin)/(xmax-xmin)*(W-L-R);
+  const y=(v)=>T+(ymax-v)/(ymax-ymin)*(H-T-B);
+
+  ctx.font='11px sans-serif';ctx.textAlign='right';ctx.textBaseline='middle';
+  for(let i=0;i<=4;i++){
+    const v=ymin+(ymax-ymin)*i/4;
+    const yy=y(v);
+    ctx.strokeStyle='#1f2a36';ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();
+    ctx.fillStyle='#7a8fa3';ctx.fillText(v.toFixed(1),L-6,yy);
+  }
+  ctx.textAlign='center';ctx.textBaseline='top';
+  for(let i=0;i<=2;i++){
+    const v=xmin+(xmax-xmin)*i/2;
+    const xx=x(v);
+    ctx.fillStyle='#7a8fa3';
+    ctx.fillText(new Date(v).toLocaleTimeString(),xx,H-B+6);
+  }
+
+  sensors.forEach((s,i)=>{
+    const pts=sensorHist[s.rom]||[];
+    if(!pts.length)return;
+    ctx.strokeStyle=sensorColor(i);ctx.lineWidth=2;ctx.beginPath();
+    pts.forEach((p,k)=>{if(k===0)ctx.moveTo(x(p.x),y(p.y));else ctx.lineTo(x(p.x),y(p.y));});
+    ctx.stroke();
+    const last=pts[pts.length-1];
+    ctx.fillStyle=sensorColor(i);
+    ctx.beginPath();ctx.arc(x(last.x),y(last.y),2.5,0,Math.PI*2);ctx.fill();
+  });
 }
 
 const HEALTH_BITS=[{bit:1,name:'BUSERR'},{bit:2,name:'ARLOST'},{bit:4,name:'OUF'},{bit:8,name:'SDA_STUCK'},{bit:16,name:'RECOVERED'},{bit:32,name:'RECOVERY_FAILED'},{bit:64,name:'WDT_RESET'},{bit:128,name:'SW_RESET'}];
@@ -633,6 +753,7 @@ es.onerror=()=>{setText('conn','disconnected');};
 window.onerror=(msg,src,line)=>{setText('conn','ERR: '+msg+' (line '+line+')');console.error(msg,src,line);};
 setInterval(()=>{setText('conn','live');},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
+setInterval(()=>{if(document.getElementById('sensors').classList.contains('active'))loadSensors();},2000);
 window.addEventListener('load',()=>{const nd=document.getElementById('netdatalink');if(nd)nd.href='http://'+location.hostname+':19999/old/#menu_sensors_submenu_temperature';initPioSwitches();refresh();});
 </script>
 </body>
