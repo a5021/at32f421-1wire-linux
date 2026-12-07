@@ -230,37 +230,8 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <span id="ds18status" class="sw-state">-</span>
     </div>
     <div id="ds18table"></div>
-    <h3 style="margin-top:10px">Edit scratchpad (TH / TL / config)</h3>
-    <div class="row">
-      <label>sensor <select id="ds18sel" onchange="fillDs18Inputs()"></select></label>
-      <label>TH <input id="ds18th" size="4" value="75"></label>
-      <label>TL <input id="ds18tl" size="4" value="70"></label>
-      <label>resolution
-        <select id="ds18res" onchange="syncAllFromRes()">
-          <option value="9">9-bit</option>
-          <option value="10">10-bit</option>
-          <option value="11">11-bit</option>
-          <option value="12" selected>12-bit</option>
-        </select>
-      </label>
-      <label>config <input id="ds18cfg" size="6" value="0x7f" readonly></label>
-      <button onclick="writeDs18b20(false)">Write RAM</button>
-      <button onclick="writeDs18b20(true)">Write + Save</button>
-    </div>
-    <div class="cfgbits">
-      <span>config bits:</span>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b7" disabled>7</label>
-      <label class="cfgbit"><input type="checkbox" id="ds18b6" onchange="syncAllFromBits()">6</label>
-      <label class="cfgbit"><input type="checkbox" id="ds18b5" onchange="syncAllFromBits()">5</label>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b4" disabled checked>4</label>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b3" disabled checked>3</label>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b2" disabled checked>2</label>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b1" disabled checked>1</label>
-      <label class="cfgbit locked"><input type="checkbox" id="ds18b0" disabled checked>0</label>
-    </div>
     <div class="kv"><div class="k">write status</div><div class="v" id="ds18wstatus">-</div></div>
-    <small>Write Scratchpad (0x4E) updates RAM; Copy Scratchpad (0x48) persists TH/TL/config to EEPROM (strong pullup).</small>
-    <small>Scratchpads are read directly with Match ROM + Read Scratchpad (0xBE), one transaction per sensor.</small>
+    <small>TH/TL/config edited inline; Save writes RAM and EEPROM (strong pullup).</small>
   </div>
 </section>
 
@@ -597,69 +568,56 @@ async function loadEeprom(){
 
 function renderDs18b20(d){
   lastDs18=d;
-  populateDs18Select(d);
   setText('ds18status',d.refreshing?'refreshing…':(d.ts?('updated '+new Date(d.ts*1000).toLocaleTimeString()):'no data'));
   const rows=(d.sensors||[]).map(s=>{
     const temp=(s.temp_mc==null)?'—':(s.temp_mc/1000).toFixed(2);
     const st=OW_STATUS[s.status]||('0x'+s.status.toString(16));
     const sp=s.scratch;
-    if(!sp)return '<tr><td>'+s.rom+'</td><td>'+temp+'</td><td>'+st+'</td><td colspan="6" class="dim">scratchpad not read</td></tr>';
+    if(!sp)return '<tr><td>'+s.rom+'</td><td>'+temp+'</td><td>'+st+'</td><td colspan="7" class="dim">scratchpad not read</td></tr>';
     const crc=sp.crc_ok?'<span class="ok">OK</span>':'<span class="bad">BAD</span>';
     const raw=sp.raw.map(b=>b.toString(16).padStart(2,'0')).join(' ');
-    return '<tr><td>'+s.rom+'</td><td>'+temp+'</td><td>'+st+'</td><td>'+sp.th+'</td><td>'+sp.tl+'</td><td>0x'+sp.config.toString(16).padStart(2,'0')+'</td><td>'+sp.resolution+'</td><td>'+crc+'</td><td>'+raw+'</td></tr>';
+    const res=9+((sp.config>>5)&3);
+    const opts=[9,10,11,12].map(r=>'<option value="'+r+'"'+(r===res?' selected':'')+'>'+r+'-bit</option>').join('');
+    const cfg='0x'+sp.config.toString(16).padStart(2,'0');
+    return '<tr>'+
+      '<td>'+s.rom+'</td>'+
+      '<td>'+temp+'</td>'+
+      '<td>'+st+'</td>'+
+      '<td><input class="dsin" data-rom="'+s.rom+'" data-field="th" size="4" value="'+sp.th+'"></td>'+
+      '<td><input class="dsin" data-rom="'+s.rom+'" data-field="tl" size="4" value="'+sp.tl+'"></td>'+
+      '<td><select class="dsres" data-rom="'+s.rom+'" onchange="syncRes(this)">'+opts+'</select></td>'+
+      '<td><input class="dsin ds cfg" data-rom="'+s.rom+'" data-field="cfg" size="6" value="'+cfg+'" readonly></td>'+
+      '<td>'+crc+'</td>'+
+      '<td class="rawcell">'+raw+'</td>'+
+      '<td><button onclick="saveDs18Row(\''+s.rom+'\')">Save</button></td>'+
+      '</tr>';
   }).join('');
-  document.getElementById('ds18table').innerHTML='<div class="tablewrap"><table class="dstbl"><thead><tr><th>ROM</th><th>temp °C</th><th>status</th><th>TH</th><th>TL</th><th>config</th><th>res</th><th>CRC</th><th>scratchpad</th></tr></thead><tbody>'+(rows||'<tr><td colspan="9" class="dim">no DS18B20 sensors</td></tr>')+'</tbody></table></div>';
+  document.getElementById('ds18table').innerHTML='<div class="tablewrap"><table class="dstbl"><thead><tr><th>ROM</th><th>temp °C</th><th>status</th><th>TH</th><th>TL</th><th>res</th><th>config</th><th>CRC</th><th>scratchpad</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="10" class="dim">no DS18B20 sensors</td></tr>')+'</tbody></table></div>';
   if(d.refreshing)setTimeout(loadDs18b20,2000);
 }
-async function loadDs18b20(){try{const d=await get('/api/ds18b20');renderDs18b20(d);}catch(e){setText('ds18status','ERR: '+e);}}
-async function refreshDs18b20(){try{const r=await fetch('/api/ds18b20/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});renderDs18b20(await r.json());}catch(e){setText('ds18status','ERR: '+e);}}
-function syncAllFromBits(){
-  let cfg=0x1F;
-  if(document.getElementById('ds18b5').checked) cfg|=0x20;
-  if(document.getElementById('ds18b6').checked) cfg|=0x40;
-  document.getElementById('ds18cfg').value='0x'+cfg.toString(16).padStart(2,'0');
-  document.getElementById('ds18res').value=9+((cfg>>5)&3);
-}
-function syncAllFromRes(){
-  const res=+document.getElementById('ds18res').value;
+function syncRes(sel){
+  const res=+sel.value;
   const cfg=0x1F | ((res-9)<<5);
-  document.getElementById('ds18b5').checked=!!(cfg&0x20);
-  document.getElementById('ds18b6').checked=!!(cfg&0x40);
-  document.getElementById('ds18cfg').value='0x'+cfg.toString(16).padStart(2,'0');
+  const row=sel.closest('tr');
+  const inp=row.querySelector('input.ds.cfg');
+  if(inp) inp.value='0x'+cfg.toString(16).padStart(2,'0');
 }
-function populateDs18Select(d){
-  const sel=document.getElementById('ds18sel');
-  if(!sel)return;
-  const cur=sel.value;
-  sel.innerHTML=(d.sensors||[]).map(s=>'<option value="'+s.rom+'">'+s.rom+'</option>').join('');
-  if(cur && (d.sensors||[]).some(s=>s.rom===cur)) sel.value=cur;
-  fillDs18Inputs();
-}
-function fillDs18Inputs(){
-  const sel=document.getElementById('ds18sel');
-  if(!sel||!lastDs18)return;
-  const s=(lastDs18.sensors||[]).find(x=>x.rom===sel.value);
-  if(!s||!s.scratch)return;
-  document.getElementById('ds18th').value=s.scratch.th;
-  document.getElementById('ds18tl').value=s.scratch.tl;
-  document.getElementById('ds18res').value=9+((s.scratch.config>>5)&3);
-  syncAllFromRes();
-}
-async function writeDs18b20(save){
-  const rom=document.getElementById('ds18sel').value;
-  const th=+document.getElementById('ds18th').value;
-  const tl=+document.getElementById('ds18tl').value;
-  const rawcfg=document.getElementById('ds18cfg').value.trim();
-  const cfg=rawcfg.toLowerCase().startsWith('0x')?parseInt(rawcfg,16):parseInt(rawcfg,10);
+async function saveDs18Row(rom){
+  const row=document.querySelector('tr:has(input[data-rom="'+rom+'"])');
+  if(!row){setText('ds18wstatus','ERR: row not found');return;}
+  const th=+row.querySelector('input[data-field="th"]').value;
+  const tl=+row.querySelector('input[data-field="tl"]').value;
+  const cfginp=row.querySelector('input[data-field="cfg"]');
+  const cfg=parseInt(cfginp.value,16);
   try{
-    const r=await post('/api/ds18b20/write',{rom:rom,th:th,tl:tl,config:cfg,save:save});
+    const r=await post('/api/ds18b20/write',{rom:rom,th:th,tl:tl,config:cfg,save:true});
     if(!r||r.error){setText('ds18wstatus','ERR: '+(r&&r.error));return;}
-    let msg=(save?'saved':'written');
-    if(r.scratch&&r.scratch.crc_ok) msg+=' (CRC OK, res '+r.scratch.resolution+')';
-    setText('ds18wstatus',msg);
+    setText('ds18wstatus','saved '+rom+' TH='+th+' TL='+tl+' config='+cfginp.value);
     loadDs18b20();
   }catch(e){setText('ds18wstatus','ERR: '+e);}
 }
+async function loadDs18b20(){try{const d=await get('/api/ds18b20');renderDs18b20(d);}catch(e){setText('ds18status','ERR: '+e);}}
+async function refreshDs18b20(){try{const r=await fetch('/api/ds18b20/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});renderDs18b20(await r.json());}catch(e){setText('ds18status','ERR: '+e);}}
 
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
