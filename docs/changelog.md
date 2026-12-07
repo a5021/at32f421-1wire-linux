@@ -2,6 +2,15 @@
 
 ## 2026-12-06
 
+### hwmon + scratchpad bank (0.10.29)
+- Firmware: cache the last good scratchpad of every DS18B20 during the
+  temperature pass and publish it read-only as bank 2
+  (`REG_BANK=2`: 16×9 bytes + CRC-16/valid/cycle).
+- Driver: `scratchpads` sysfs attribute (TH/TL/config/resolution/CRC per
+  sensor) and a hwmon device (`at32f421`) with `tempN_input`,
+  `tempN_label`, `tempN_max`/`tempN_min` and `tempN_fault`.
+- HIL: bank-2 scratchpad and hwmon TH/TL checks.
+
 ### Visual config-byte editor (0.10.28)
 - DS18B20 tab: the config byte is now edited visually — a resolution
   selector (9/10/11/12-bit) plus per-bit checkboxes (bits 0-4 and 7 locked

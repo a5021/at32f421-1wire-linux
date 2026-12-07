@@ -124,6 +124,22 @@
 
 #define AT32_DEV_MAX                16u
 
+/* I2C bank selector values (REG_BANK, 0x4B). */
+#define AT32_BANK_MAP               0u
+#define AT32_BANK_RAW               1u
+#define AT32_BANK_SCRATCH           2u
+
+/* Bank 2: full DS18B20 scratchpad cache, in DS18B20 order. */
+#define AT32_SCRATCH_STRIDE         9u
+#define AT32_SCRATCH_BANK_SIZE      (AT32_DEV_MAX * AT32_SCRATCH_STRIDE)
+#define AT32_SCRATCH_BANK_CRC_L     (AT32_SCRATCH_BANK_SIZE + 0u)
+#define AT32_SCRATCH_BANK_CRC_H     (AT32_SCRATCH_BANK_SIZE + 1u)
+#define AT32_SCRATCH_BANK_VALID_L   (AT32_SCRATCH_BANK_SIZE + 2u)
+#define AT32_SCRATCH_BANK_VALID_H   (AT32_SCRATCH_BANK_SIZE + 3u)
+#define AT32_SCRATCH_BANK_CYCLE_L   (AT32_SCRATCH_BANK_SIZE + 4u)
+#define AT32_SCRATCH_BANK_CYCLE_H   (AT32_SCRATCH_BANK_SIZE + 5u)
+#define AT32_SCRATCH_BANK_TOTAL     (AT32_SCRATCH_BANK_SIZE + 6u)
+
 #define AT32_FAMILY_DS18B20         0x28u
 #define AT32_FAMILY_DS2431          0x2Du
 #define AT32_FAMILY_DS2413          0x3Au

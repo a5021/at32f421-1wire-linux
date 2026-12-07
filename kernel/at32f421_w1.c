@@ -13,6 +13,7 @@
 
 #include <linux/delay.h>
 #include <linux/fs.h>
+#include <linux/hwmon.h>
 #include <linux/i2c.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
@@ -51,6 +52,14 @@ struct at32f421 {
 	u8 map[AT32_MAP_SIZE];
 	unsigned long map_ts;
 	bool map_valid;
+	u8 scratch[AT32_SCRATCH_BANK_SIZE];
+	u16 scratch_valid;
+	unsigned long scratch_ts;
+	bool scratch_valid_cache;
+	char labels[AT32_DEV_MAX][24];
+#if IS_ENABLED(CONFIG_HWMON)
+	struct device *hwmon;
+#endif
 };
 
 static unsigned int map_cache_ms = AT32_MAP_CACHE_MS_DEF;
@@ -62,6 +71,11 @@ static unsigned int settle_us = 5;
 module_param(settle_us, uint, 0644);
 MODULE_PARM_DESC(settle_us,
 		 "delay between the register pointer write and the read, us");
+
+static unsigned int scratch_cache_ms = 1000;
+module_param(scratch_cache_ms, uint, 0644);
+MODULE_PARM_DESC(scratch_cache_ms,
+		 "scratchpad bank cache lifetime in milliseconds (0 = always read)");
 
 static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 {
@@ -188,6 +202,71 @@ static int at32_read_map(struct at32f421 *d)
 	ret = at32_read_map_cached_locked(d);
 	mutex_unlock(&d->lock);
 	return ret;
+}
+
+static u8 at32_crc8_ds18b20(const u8 *data, size_t len)
+{
+	u8 crc = 0;
+	size_t i;
+	int b;
+
+	for (i = 0; i < len; i++) {
+		crc ^= data[i];
+		for (b = 0; b < 8; b++)
+			crc = (crc & 1) ? (u8)((crc >> 1) ^ 0x8C) : (u8)(crc >> 1);
+	}
+	return crc;
+}
+
+static void at32_scratch_invalidate(struct at32f421 *d)
+{
+	d->scratch_valid_cache = false;
+}
+
+static int at32_read_scratch_locked(struct at32f421 *d)
+{
+	u8 bank = AT32_BANK_SCRATCH;
+	u8 buf[AT32_SCRATCH_BANK_TOTAL];
+	u16 crc, stored;
+	int ret = 0, attempt, off;
+
+	if (d->scratch_valid_cache && scratch_cache_ms &&
+	    time_before(jiffies,
+			d->scratch_ts + msecs_to_jiffies(scratch_cache_ms)))
+		return 0;
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		bank = AT32_BANK_SCRATCH;
+		ret = at32_write_retry(d, REG_BANK, &bank, 1);
+		if (ret)
+			break;
+		for (off = 0; off < (int)sizeof(buf); off += 32) {
+			int len = min_t(int, 32, (int)sizeof(buf) - off);
+
+			ret = at32_read_retry(d, (u8)off, &buf[off], len);
+			if (ret)
+				break;
+		}
+		bank = AT32_BANK_MAP;
+		(void)at32_write_retry(d, REG_BANK, &bank, 1);
+		if (ret)
+			break;
+
+		stored = buf[AT32_SCRATCH_BANK_CRC_L] |
+			 ((u16)buf[AT32_SCRATCH_BANK_CRC_H] << 8);
+		crc = at32_crc16_ccitt(buf, AT32_SCRATCH_BANK_SIZE);
+		if (crc == stored) {
+			memcpy(d->scratch, buf, AT32_SCRATCH_BANK_SIZE);
+			d->scratch_valid =
+				buf[AT32_SCRATCH_BANK_VALID_L] |
+				((u16)buf[AT32_SCRATCH_BANK_VALID_H] << 8);
+			d->scratch_ts = jiffies;
+			d->scratch_valid_cache = true;
+			return 0;
+		}
+		ret = -EAGAIN;
+	}
+	return ret ? ret : -EAGAIN;
 }
 
 /* Copy a consistent slice of the last validated snapshot.  The copy happens
@@ -540,6 +619,65 @@ static ssize_t temps_show(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RO(temps);
 
+static ssize_t scratchpads_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	char *out;
+	size_t len = 0;
+	int ret, ds = 0;
+	u8 count;
+
+	out = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!out)
+		return -ENOMEM;
+	if (mutex_lock_interruptible(&d->lock)) {
+		kfree(out);
+		return -ERESTARTSYS;
+	}
+	ret = at32_read_map_cached_locked(d);
+	if (!ret)
+		ret = at32_read_scratch_locked(d);
+	if (ret) {
+		mutex_unlock(&d->lock);
+		kfree(out);
+		return ret;
+	}
+
+	count = d->map[REG_DS18B20];
+	if (count > AT32_DEV_MAX)
+		count = AT32_DEV_MAX;
+	for (int i = 0; i < AT32_DEV_MAX && ds < count; i++) {
+		const u8 *rom = &d->map[REG_ROMS + 8 * i];
+
+		if (rom[0] != AT32_FAMILY_DS18B20)
+			continue;
+		if (d->scratch_valid & (1u << ds)) {
+			const u8 *sp = &d->scratch[ds * AT32_SCRATCH_STRIDE];
+			bool crc_ok = at32_crc8_ds18b20(sp, 8) == sp[8];
+
+			len += scnprintf(out + len, PAGE_SIZE - len,
+				"%d %02x-%02x%02x%02x%02x%02x%02x%02x "
+				"th=%d tl=%d cfg=0x%02x res=%u crc=%s\n",
+				ds, rom[0], rom[1], rom[2], rom[3], rom[4],
+				rom[5], rom[6], rom[7],
+				(s8)sp[2], (s8)sp[3], sp[4],
+				9 + ((sp[4] >> 5) & 3), crc_ok ? "ok" : "bad");
+		} else {
+			len += scnprintf(out + len, PAGE_SIZE - len,
+				"%d %02x-%02x%02x%02x%02x%02x%02x%02x not-read\n",
+				ds, rom[0], rom[1], rom[2], rom[3], rom[4],
+				rom[5], rom[6], rom[7]);
+		}
+		ds++;
+	}
+	mutex_unlock(&d->lock);
+	memcpy(buf, out, len);
+	kfree(out);
+	return len;
+}
+static DEVICE_ATTR_RO(scratchpads);
+
 static ssize_t version_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
@@ -751,8 +889,10 @@ static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
-	if (!ret)
+	if (!ret) {
 		at32_map_invalidate(d);
+		at32_scratch_invalidate(d);
+	}
 	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
@@ -769,6 +909,7 @@ static ssize_t reset_store(struct device *dev, struct device_attribute *attr,
 		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
 	at32_map_invalidate(d);
+	at32_scratch_invalidate(d);
 	mutex_unlock(&d->lock);
 	if (!ret)
 		msleep(1000);
@@ -786,8 +927,10 @@ static ssize_t clear_store(struct device *dev, struct device_attribute *attr,
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
-	if (!ret)
+	if (!ret) {
 		at32_map_invalidate(d);
+		at32_scratch_invalidate(d);
+	}
 	mutex_unlock(&d->lock);
 	return ret ? ret : count;
 }
@@ -863,10 +1006,156 @@ static ssize_t at32_mailbox_read(struct file *filp, struct kobject *kobj,
 	return ret ? ret : count;
 }
 
+#if IS_ENABLED(CONFIG_HWMON)
+#define AT32_TEMP_CFG (HWMON_T_INPUT | HWMON_T_LABEL | HWMON_T_MAX | \
+		       HWMON_T_MIN | HWMON_T_FAULT)
+
+static const struct hwmon_channel_info *const at32_hwmon_info[] = {
+	HWMON_CHANNEL_INFO(temp,
+		AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG,
+		AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG,
+		AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG,
+		AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG, AT32_TEMP_CFG),
+	NULL
+};
+
+static const u8 *at32_ds18b20_rom(struct at32f421 *d, int channel)
+{
+	int ds = 0;
+
+	for (int i = 0; i < AT32_DEV_MAX; i++) {
+		const u8 *rom = &d->map[REG_ROMS + 8 * i];
+
+		if (rom[0] != AT32_FAMILY_DS18B20)
+			continue;
+		if (ds == channel)
+			return rom;
+		ds++;
+	}
+	return NULL;
+}
+
+static int at32_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
+			   u32 attr, int channel, long *val)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	int ret;
+
+	if (type != hwmon_temp)
+		return -EOPNOTSUPP;
+	if (channel < 0 || channel >= AT32_DEV_MAX)
+		return -EINVAL;
+	if (READ_ONCE(d->dead))
+		return -ENODEV;
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+
+	ret = at32_read_map_cached_locked(d);
+	if (ret)
+		goto out;
+	if (channel >= d->map[REG_DS18B20]) {
+		ret = -ENODEV;
+		goto out;
+	}
+
+	switch (attr) {
+	case hwmon_temp_input: {
+		s16 raw = (s16)(d->map[REG_TEMP + 2 * channel] |
+				(d->map[REG_TEMP + 2 * channel + 1] << 8));
+
+		if (raw == (s16)0x8000) {
+			ret = -ENODATA;
+			break;
+		}
+		*val = (long)raw * 1000 / 16;
+		ret = 0;
+		break;
+	}
+	case hwmon_temp_fault:
+		*val = d->map[REG_TEMP_STATUS + channel] != OW_OK;
+		ret = 0;
+		break;
+	case hwmon_temp_max:
+	case hwmon_temp_min:
+		ret = at32_read_scratch_locked(d);
+		if (ret)
+			break;
+		if (!(d->scratch_valid & (1u << channel))) {
+			ret = -ENODATA;
+			break;
+		}
+		*val = (long)(s8)d->scratch[channel * AT32_SCRATCH_STRIDE +
+					   (attr == hwmon_temp_max ? 2 : 3)] *
+		       1000;
+		ret = 0;
+		break;
+	default:
+		ret = -EOPNOTSUPP;
+		break;
+	}
+
+out:
+	mutex_unlock(&d->lock);
+	return ret;
+}
+
+static int at32_hwmon_read_string(struct device *dev,
+				  enum hwmon_sensor_types type, u32 attr,
+				  int channel, const char **str)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+	const u8 *rom;
+	int ret;
+
+	if (type != hwmon_temp || attr != hwmon_temp_label)
+		return -EOPNOTSUPP;
+	if (channel < 0 || channel >= AT32_DEV_MAX)
+		return -EINVAL;
+	if (READ_ONCE(d->dead))
+		return -ENODEV;
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+
+	ret = at32_read_map_cached_locked(d);
+	if (ret)
+		goto out;
+	if (channel >= d->map[REG_DS18B20]) {
+		ret = -ENODEV;
+		goto out;
+	}
+	rom = at32_ds18b20_rom(d, channel);
+	if (!rom) {
+		ret = -ENODEV;
+		goto out;
+	}
+	snprintf(d->labels[channel], sizeof(d->labels[channel]),
+		 "%02x-%02x%02x%02x%02x%02x%02x%02x",
+		 rom[0], rom[1], rom[2], rom[3], rom[4], rom[5], rom[6], rom[7]);
+	*str = d->labels[channel];
+	ret = 0;
+
+out:
+	mutex_unlock(&d->lock);
+	return ret;
+}
+
+static const struct hwmon_ops at32_hwmon_ops = {
+	.visible = 0444,
+	.read = at32_hwmon_read,
+	.read_string = at32_hwmon_read_string,
+};
+
+static const struct hwmon_chip_info at32_hwmon_chip = {
+	.ops = &at32_hwmon_ops,
+	.info = at32_hwmon_info,
+};
+#endif /* CONFIG_HWMON */
+
 static struct attribute *at32_attrs[] = {
 	&dev_attr_version.attr,
 	&dev_attr_devices.attr,
 	&dev_attr_temps.attr,
+	&dev_attr_scratchpads.attr,
 	&dev_attr_health.attr,
 	&dev_attr_pio.attr,
 	&dev_attr_speed.attr,
@@ -990,6 +1279,18 @@ static int at32_probe(struct i2c_client *client)
 		goto err_remove_group;
 	}
 
+#if IS_ENABLED(CONFIG_HWMON)
+	d->hwmon = hwmon_device_register_with_info(&client->dev, "at32f421",
+						   d, &at32_hwmon_chip, NULL);
+	if (IS_ERR(d->hwmon)) {
+		ret = PTR_ERR(d->hwmon);
+		d->hwmon = NULL;
+		dev_err(&client->dev, "hwmon register failed: %d\n", ret);
+		misc_deregister(&d->misc);
+		goto err_remove_group;
+	}
+#endif
+
 	WRITE_ONCE(g_at32, d);
 	dev_info(&client->dev, "AT32F421 bridge ready (map v%u, %u devices)\n",
 		 d->map[REG_VERSION], d->map[REG_DEVICES]);
@@ -1013,6 +1314,12 @@ static void at32_remove(struct i2c_client *client)
 	if (!d)
 		return;
 	WRITE_ONCE(d->dead, true);
+#if IS_ENABLED(CONFIG_HWMON)
+	if (d->hwmon) {
+		hwmon_device_unregister(d->hwmon);
+		d->hwmon = NULL;
+	}
+#endif
 	WRITE_ONCE(g_at32, NULL);
 	misc_deregister(&d->misc);
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
@@ -1052,5 +1359,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.28");
+MODULE_VERSION("0.10.29");
 MODULE_LICENSE("GPL");

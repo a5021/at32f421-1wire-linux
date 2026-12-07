@@ -76,6 +76,7 @@ echo 400 > /run/1wire/bridge/speed
 | `version` | ro | bridge register-map version |
 | `devices` | ro | `devices=N ds18b20=M` |
 | `temps` | ro | up to 16 temperature lines (`tempN=milli°C` / `invalid`) |
+| `scratchpads` | ro | per-sensor TH/TL/config/resolution/CRC from bank 2 |
 | `health` | ro | `health=0xNN err_bus=N` |
 | `speed` | rw | 100 or 400 |
 | `rtc` | rw | Unix seconds |
@@ -89,9 +90,22 @@ echo 400 > /run/1wire/bridge/speed
 | `fault` | wo | inject fault code 1..10 |
 
 The map is cached for 100 ms (`map_cache_ms` module parameter); use
-`map_cache_ms=0` to read it on every access.  Register access is serialised
-with the raw-mailbox path, so sysfs and `/dev/at32f421_raw` can be used
-concurrently.
+`map_cache_ms=0` to read it on every access.  The scratchpad bank is cached
+for 1 s (`scratch_cache_ms`); set it to `0` to read bank 2 on every access.
+Register access is serialised with the raw-mailbox path, so sysfs and
+`/dev/at32f421_raw` can be used concurrently.
+
+## hwmon
+
+The driver registers a hwmon device named `at32f421` with one channel per
+DS18B20 slot:
+
+- `tempN_input` — temperature in milli-degrees Celsius
+- `tempN_label` — ROM id, e.g. `28-20789207000067`
+- `tempN_max` / `tempN_min` — TH / TL from the scratchpad bank (milli-°C)
+- `tempN_fault` — 1 when the last temperature read failed
+
+`lm-sensors` shows it as `at32f421-i2c-<bus>-<addr>`.
 
 ### EEPROM cache locking
 

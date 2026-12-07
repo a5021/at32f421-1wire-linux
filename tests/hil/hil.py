@@ -664,6 +664,38 @@ def suite_driver(s):
             return ok, "sensors=%d ok=%d/%d" % \
                 (count, sum(1 for v in seen if v), count)
         s.run("V30", "selected scratchpad", d30)
+
+        def d31():
+            try:
+                out = read_file(SYSFS + "/scratchpads").decode()
+            except OSError as e:
+                return False, "scratchpads: %s" % e
+            lines = [l for l in out.splitlines() if l.strip()]
+            ok = len(lines) == 7 and all(
+                ("th=" in l and "tl=" in l and "cfg=" in l and "crc=ok" in l)
+                for l in lines)
+            return ok, "%d lines" % len(lines)
+        s.run("V31", "scratchpad bank", d31)
+
+        def d32():
+            hw = None
+            for name in os.listdir("/sys/class/hwmon"):
+                base = "/sys/class/hwmon/" + name
+                try:
+                    if read_file(base + "/name").decode().strip() == "at32f421":
+                        hw = base
+                        break
+                except OSError:
+                    continue
+            if not hw:
+                return False, "no at32f421 hwmon"
+            try:
+                mx = int(read_file(hw + "/temp1_max").decode().strip())
+                mn = int(read_file(hw + "/temp1_min").decode().strip())
+            except OSError as e:
+                return False, "hwmon max/min: %s" % e
+            return mx != 0 or mn != 0, "max=%d min=%d" % (mx, mn)
+        s.run("V32", "hwmon TH/TL", d32)
     finally:
         os.close(fd)
 

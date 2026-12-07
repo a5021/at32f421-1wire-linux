@@ -5,6 +5,23 @@ The bridge keeps the existing 256-byte register map in **bank 0**.  Writing
 mailbox; writing it back to `0` restores the normal map.  `REG_BANK` is
 excluded from the map CRC.
 
+## Bank 2: DS18B20 scratchpad cache
+
+The firmware keeps the last good 9-byte scratchpad of every DS18B20 it reads
+during its normal temperature pass.  Writing `REG_BANK = 2` exposes that
+cache as a read-only bank; writing `REG_BANK = 0` restores the map.
+
+| Bank-2 offset | Size | Meaning |
+|---|---|---|
+| `0x00..0x8F` | 144 | 16 × 9-byte scratchpad, in DS18B20 order (same order as `REG_TEMP`) |
+| `0x90..0x91` | 2 | CRC-16/CCITT-FALSE over the 144 bytes, little endian |
+| `0x92..0x93` | 2 | valid bitmap, bit N = scratchpad N was read successfully |
+| `0x94..0x95` | 2 | manager cycle when the cache was last updated |
+
+Read sequence: `REG_BANK = 2`, read `0x00..0x95`, verify the CRC, then
+`REG_BANK = 0`.  Writes to bank 2 are ignored.  The CRC may mismatch while a
+sensor pass is updating the cache; retry.
+
 ## Mailbox registers
 
 | Offset | Name | Access | Meaning |
