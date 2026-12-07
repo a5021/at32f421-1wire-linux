@@ -80,3 +80,12 @@ Up to four SSE clients are served concurrently; more get HTTP 503.
 - Mailbox and EEPROM hex dumps show a tooltip per byte (bit decoding for the
   mailbox control/flag/status bytes, block/offset/ASCII for the EEPROM).  On
   touch screens a tap pins the tooltip.
+
+
+## Netdata
+
+The bench runs Netdata on `:19999` (enabled at boot).  It auto-discovers the
+`at32f421` hwmon device and plots one line per DS18B20, labelled with the ROM
+id.  Configuration: bind `0.0.0.0:19999`, `update every = 2`, RAM-only
+history (about one hour), so it does not wear the eMMC.  The console header
+has a `netdata` link.
