@@ -131,6 +131,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
   <span class="pill" id="speedpill">speed: ?</span>
   <span class="pill" id="healthpill">health: ?</span>
   <a class="pill" id="netdatalink" href="#" target="_blank" rel="noopener">netdata</a>
+  <a class="pill" id="grafanalink" href="#" target="_blank" rel="noopener">grafana</a>
 </header>
 <div class="tabs">
   <div class="tab active" data-tab="overview">Overview</div>
@@ -754,7 +755,8 @@ window.onerror=(msg,src,line)=>{setText('conn','ERR: '+msg+' (line '+line+')');c
 setInterval(()=>{setText('conn','live');},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
 setInterval(()=>{if(document.getElementById('sensors').classList.contains('active'))loadSensors();},2000);
-window.addEventListener('load',()=>{const nd=document.getElementById('netdatalink');if(nd)nd.href='http://'+location.hostname+':19999/old/#menu_sensors_submenu_temperature';initPioSwitches();refresh();});
+window.addEventListener('load',()=>{const nd=document.getElementById('netdatalink');if(nd)nd.href='http://'+location.hostname+':19999/old/#menu_sensors_submenu_temperature';
+  const gf=document.getElementById('grafanalink');if(gf)gf.href='http://'+location.hostname+':3000/d/at32f421-ds18b20/at32f421-ds18b20?orgId=1&refresh=5s';initPioSwitches();refresh();});
 </script>
 </body>
 </html>

@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: at32f421
+    orgId: 1
+    folder: AT32F421
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

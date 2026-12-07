@@ -1,0 +1,13 @@
+[Unit]
+Description=AT32F421 DS18B20 metrics exporter
+After=at32f421-w1.service
+Wants=at32f421-w1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/at32f421-metrics.py 5
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,16 @@
 
 ## 2026-12-06
 
+### Grafana dashboard
+- Prometheus 2.45 + node_exporter 1.7 + Grafana 13.3 on the bench.
+- `at32f421-metrics.py` exports temperature, TH/TL, config, resolution, CRC
+  and fault per ROM through node_exporter's textfile collector.
+- Grafana dashboard "AT32F421 DS18B20": eight stat panels and a full-width
+  history chart with ROM-labelled legend.
+- Provisioned data source/dashboard in `grafana/`; header links added to the
+  web console.
+- Netdata remains available for its own dashboards.
+
 ### Sensors dashboard tab
 - New "Sensors" tab in the web console: seven large cards (ROM, big
   temperature, TH/TL, resolution, CRC) plus a full-width 7-line trend chart.
