@@ -204,6 +204,21 @@ static int at32_read_map(struct at32f421 *d)
 	return ret;
 }
 
+static u16 at32_crc16_plain(const u8 *data, size_t len)
+{
+	u16 crc = 0xFFFF;
+	size_t i;
+	int b;
+
+	for (i = 0; i < len; i++) {
+		crc ^= (u16)((u16)data[i] << 8);
+		for (b = 0; b < 8; b++)
+			crc = (crc & 0x8000) ? (u16)((crc << 1) ^ 0x1021)
+					     : (u16)(crc << 1);
+	}
+	return crc;
+}
+
 static u8 at32_crc8_ds18b20(const u8 *data, size_t len)
 {
 	u8 crc = 0;
@@ -254,7 +269,7 @@ static int at32_read_scratch_locked(struct at32f421 *d)
 
 		stored = buf[AT32_SCRATCH_BANK_CRC_L] |
 			 ((u16)buf[AT32_SCRATCH_BANK_CRC_H] << 8);
-		crc = at32_crc16_ccitt(buf, AT32_SCRATCH_BANK_SIZE);
+		crc = at32_crc16_plain(buf, AT32_SCRATCH_BANK_SIZE);
 		if (crc == stored) {
 			memcpy(d->scratch, buf, AT32_SCRATCH_BANK_SIZE);
 			d->scratch_valid =
