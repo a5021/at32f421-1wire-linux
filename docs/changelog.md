@@ -4,10 +4,11 @@
 
 ### Netdata dashboard
 - Installed Netdata 1.43 on the bench, bound to `0.0.0.0:19999`, 2 s update,
-  RAM-only ~1 h history.
+  64 MB dbengine ring (~1 h history).
 - The python.d `sensors` collector auto-discovers the `at32f421` hwmon
   device and plots all 7 DS18B20 channels with ROM labels.
-- The web console header links to `http://<host>:19999/`.
+- The web console header links to the old dashboard's Sensors → temperature
+  page (`/old/#menu_sensors_submenu_temperature`).
 
 ### hwmon + scratchpad bank (0.10.29)
 - Firmware: cache the last good scratchpad of every DS18B20 during the

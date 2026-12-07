@@ -633,7 +633,7 @@ es.onerror=()=>{setText('conn','disconnected');};
 window.onerror=(msg,src,line)=>{setText('conn','ERR: '+msg+' (line '+line+')');console.error(msg,src,line);};
 setInterval(()=>{setText('conn','live');},5000);
 setInterval(()=>{if(document.getElementById('pio').classList.contains('active'))loadPio();},2000);
-window.addEventListener('load',()=>{const nd=document.getElementById('netdatalink');if(nd)nd.href='http://'+location.hostname+':19999';initPioSwitches();refresh();});
+window.addEventListener('load',()=>{const nd=document.getElementById('netdatalink');if(nd)nd.href='http://'+location.hostname+':19999/old/#menu_sensors_submenu_temperature';initPioSwitches();refresh();});
 </script>
 </body>
 </html>
