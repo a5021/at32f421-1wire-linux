@@ -36,7 +36,7 @@ host time at probe when it is unset or more than 60 s off.
 
 ## Architecture
 
-![Architecture: 1-Wire devices, AT32F421 bridge, Linux driver and 1wirefs](docs/architecture.svg)
+![Architecture: 1-Wire devices, AT32F421 bridge, kernel driver with sysfs/hwmon, 1wirefs and the web console](docs/architecture.svg)
 
 The bridge firmware runs its own non-blocking 1-Wire manager and publishes the
 register map every cycle. The kernel driver reads that snapshot and does not
