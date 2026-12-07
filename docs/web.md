@@ -55,7 +55,8 @@ cannot drive the bridge through the browser.
 | POST | `/api/clear` | `{}` |
 | POST | `/api/pio` | `{"value":0..3}` |
 | POST | `/api/eeprom/write` | `{"block":0..15,"data":[8 bytes]}` |
-| POST | `/api/ds18b20/refresh` | `{}` — start a background scratchpad refresh |
+| POST | `/api/ds18b20/refresh` | `{}` — re-read all scratchpads |
+| POST | `/api/ds18b20/write` | `{"rom":"..","th":..,"tl":..,"config":..,"save":true/false}` |
 | POST | `/api/fault` | `{"code":1..10}` |
 | POST | `/api/raw` | `{"ctrl":0..255,"tx":[..],"rx_len":0..32,"pullup_ms":0..10000}` |
 | POST | `/api/services` | `{"action":"restart-1wirefs"\|"reload-module"\|"reboot"}` |

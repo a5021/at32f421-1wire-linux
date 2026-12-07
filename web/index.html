@@ -227,6 +227,17 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <span id="ds18status" class="sw-state">-</span>
     </div>
     <div id="ds18table"></div>
+    <h3 style="margin-top:10px">Edit scratchpad (TH / TL / config)</h3>
+    <div class="row">
+      <label>sensor <select id="ds18sel" onchange="fillDs18Inputs()"></select></label>
+      <label>TH <input id="ds18th" size="4" value="75"></label>
+      <label>TL <input id="ds18tl" size="4" value="70"></label>
+      <label>config <input id="ds18cfg" size="6" value="0x7f"></label>
+      <button onclick="writeDs18b20(false)">Write RAM</button>
+      <button onclick="writeDs18b20(true)">Write + Save</button>
+    </div>
+    <div class="kv"><div class="k">write status</div><div class="v" id="ds18wstatus">-</div></div>
+    <small>Write Scratchpad (0x4E) updates RAM; Copy Scratchpad (0x48) persists TH/TL/config to EEPROM (strong pullup).</small>
     <small>Scratchpads are read directly with Match ROM + Read Scratchpad (0xBE), one transaction per sensor.</small>
   </div>
 </section>
@@ -417,6 +428,7 @@ function renderStatus(s){
 }
 
 let tipPinned=false;
+let lastDs18=null;
 function showTip(html,x,y){
   const t=document.getElementById('tooltip');
   t.innerHTML=html;
@@ -562,6 +574,8 @@ async function loadEeprom(){
 }
 
 function renderDs18b20(d){
+  lastDs18=d;
+  populateDs18Select(d);
   setText('ds18status',d.refreshing?'refreshing…':(d.ts?('updated '+new Date(d.ts*1000).toLocaleTimeString()):'no data'));
   const rows=(d.sensors||[]).map(s=>{
     const temp=(s.temp_mc==null)?'—':(s.temp_mc/1000).toFixed(2);
@@ -577,6 +591,39 @@ function renderDs18b20(d){
 }
 async function loadDs18b20(){try{const d=await get('/api/ds18b20');renderDs18b20(d);}catch(e){setText('ds18status','ERR: '+e);}}
 async function refreshDs18b20(){try{const r=await fetch('/api/ds18b20/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});renderDs18b20(await r.json());}catch(e){setText('ds18status','ERR: '+e);}}
+function populateDs18Select(d){
+  const sel=document.getElementById('ds18sel');
+  if(!sel)return;
+  const cur=sel.value;
+  sel.innerHTML=(d.sensors||[]).map(s=>'<option value="'+s.rom+'">'+s.rom+'</option>').join('');
+  if(cur && (d.sensors||[]).some(s=>s.rom===cur)) sel.value=cur;
+  fillDs18Inputs();
+}
+function fillDs18Inputs(){
+  const sel=document.getElementById('ds18sel');
+  if(!sel||!lastDs18)return;
+  const s=(lastDs18.sensors||[]).find(x=>x.rom===sel.value);
+  if(!s||!s.scratch)return;
+  document.getElementById('ds18th').value=s.scratch.th;
+  document.getElementById('ds18tl').value=s.scratch.tl;
+  document.getElementById('ds18cfg').value='0x'+s.scratch.config.toString(16).padStart(2,'0');
+}
+async function writeDs18b20(save){
+  const rom=document.getElementById('ds18sel').value;
+  const th=+document.getElementById('ds18th').value;
+  const tl=+document.getElementById('ds18tl').value;
+  const rawcfg=document.getElementById('ds18cfg').value.trim();
+  const cfg=rawcfg.toLowerCase().startsWith('0x')?parseInt(rawcfg,16):parseInt(rawcfg,10);
+  try{
+    const r=await post('/api/ds18b20/write',{rom:rom,th:th,tl:tl,config:cfg,save:save});
+    if(!r||r.error){setText('ds18wstatus','ERR: '+(r&&r.error));return;}
+    let msg=(save?'saved':'written');
+    if(r.scratch&&r.scratch.crc_ok) msg+=' (CRC OK, res '+r.scratch.resolution+')';
+    setText('ds18wstatus',msg);
+    loadDs18b20();
+  }catch(e){setText('ds18wstatus','ERR: '+e);}
+}
+
 async function writeEeprom(){const blk=+document.getElementById('eblk').value;const hex=document.getElementById('eblkdata').value.replace(/\s/g,'');const data=[];for(let i=0;i<16;i++)data.push(parseInt(hex.substr(i*2,2),16));await post('/api/eeprom/write',{block:blk,data:data.slice(0,8)});loadEeprom();}
 async function loadDiag(){const d=await get('/api/diag');let h='';for(let i=0;i<d.keys.length;i++)h+='<div class="kv"><div class="k">'+d.keys[i]+'</div><div class="v">'+d.values[i]+'</div></div>';h+='<div class="kv"><div class="k">max_step</div><div class="v">'+d.max_step+' us</div></div>';h+='<div class="kv"><div class="k">eep_poll</div><div class="v">'+d.eep_poll+' us</div></div>';document.getElementById('diagvals').innerHTML=h;}
 async function loadEvents(){try{const e=await get('/api/events');const el=document.getElementById('events');if(el)el.textContent=JSON.stringify(e,null,2);}catch(err){const el=document.getElementById('events');if(el)el.textContent='ERR: '+err;}}

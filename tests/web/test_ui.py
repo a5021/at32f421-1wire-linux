@@ -33,7 +33,8 @@ JS_BUILTINS = {
 CRITICAL = (
     "renderStatus", "loadPio", "renderPioSwitches", "initPioSwitches",
     "applyLatch", "selectLatch", "toggleLatch", "renderDs18b20",
-    "loadDs18b20", "bindHexTips",
+    "loadDs18b20", "bindHexTips", "populateDs18Select", "fillDs18Inputs",
+    "writeDs18b20",
 )
 
 

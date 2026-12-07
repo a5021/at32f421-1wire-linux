@@ -2,6 +2,12 @@
 
 ## 2026-12-06
 
+### DS18B20 scratchpad editing (0.10.27)
+- Web: DS18B20 tab now has an editor (TH / TL / config) with "Write RAM"
+  (0x4E) and "Write + Save" (0x4E then 0x48 with strong pullup) per sensor.
+- Web: `/api/ds18b20/write` validates ranges and re-reads the scratchpad.
+- Verified against the bench: TH 25->26 RAM write and readback, restore+save OK.
+
 ### UI regression fix (0.10.26)
 - Restored the DS2413 helpers (`renderPioSwitches`, `initPioSwitches`,
   `applyLatch`, `selectLatch`, `toggleLatch`, `loadPio`, `highlightLatch`)

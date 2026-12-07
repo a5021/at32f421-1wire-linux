@@ -697,6 +697,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(200, {"ok": True}); return
         if path == "/api/ds18b20/refresh":
             self._json(200, ds18b20_snapshot()); return
+        if path == "/api/ds18b20/write":
+            rom_hex = str(body.get("rom", "")).replace("-", "").replace(":", "")
+            if len(rom_hex) != 16:
+                self._json(400, {"error": "bad rom"}); return
+            try:
+                rom = bytes.fromhex(rom_hex)
+            except ValueError:
+                self._json(400, {"error": "bad rom"}); return
+            if rom[0] != 0x28:
+                self._json(400, {"error": "not a DS18B20"}); return
+            try:
+                th = int(body.get("th"))
+                tl = int(body.get("tl"))
+                config = int(body.get("config"))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "bad th/tl/config"}); return
+            if not (-128 <= th <= 127 and -128 <= tl <= 127 and 0 <= config <= 255):
+                self._json(400, {"error": "out of range"}); return
+            save = bool(body.get("save", False))
+            thb = th & 0xFF
+            tlb = tl & 0xFF
+            # Write Scratchpad (0x4E) into RAM.
+            try:
+                r = ioctl_raw(0, [0x55] + list(rom) + [0x4E, thb, tlb, config], 0, 0)
+            except OSError as e:
+                self._json(503, {"error": "write failed: %s" % e}); return
+            if r.get("status") != 0:
+                self._json(503, {"error": "write status 0x%02x" % r.get("status", 0)}); return
+            if save:
+                # Copy Scratchpad (0x48) to EEPROM with strong pullup.
+                try:
+                    r = ioctl_raw(0, [0x55] + list(rom) + [0x48], 0, 15)
+                except OSError as e:
+                    self._json(503, {"error": "copy failed: %s" % e}); return
+                if r.get("status") != 0:
+                    self._json(503, {"error": "copy status 0x%02x" % r.get("status", 0)}); return
+            # Re-read to verify.
+            r = ioctl_raw(0, [0x55] + list(rom) + [0xBE], 9, 0)
+            sp = None
+            if r.get("status") == 0 and len(r.get("rx", [])) == 9:
+                sp = decode_scratchpad(bytes(r["rx"]))
+            self._json(200, {"ok": True, "saved": save, "scratch": sp}); return
         if path == "/api/eeprom/write":
             block = num("block", 0, 15)
             data = body.get("data", [])
