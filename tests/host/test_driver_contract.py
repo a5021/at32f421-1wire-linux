@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Static contracts for the kernel driver that host tests can check cheaply.
+
+These tests do not build the module.  They pin the parts of the source that
+must stay in sync with the bank-2 protocol and the hwmon ABI, so a refactor
+cannot silently drop an attribute or reinterpret the scratchpad frame.
+"""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+DRIVER = (ROOT / "kernel" / "at32f421_w1.c").read_text()
+REGS = (ROOT / "protocol" / "at32f421_regs.h").read_text()
+
+
+class SysfsContractTests(unittest.TestCase):
+    def test_expected_attributes_exist(self):
+        for attr in ("version", "devices", "temps", "scratchpads", "health",
+                     "speed", "rtc", "selected", "pio",
+                     "rescan", "reset", "clear", "fault"):
+            self.assertRegex(DRIVER, r"DEVICE_ATTR_\w+\(%s\)" % attr)
+
+    def test_binary_attributes_exist(self):
+        for attr in ("raw", "mailbox"):
+            self.assertRegex(DRIVER, r'attr\.name = "%s"' % attr)
+
+    def test_scratchpads_requires_bank2(self):
+        self.assertIn("AT32_BANK_SCRATCH", DRIVER)
+        self.assertIn("AT32_SCRATCH_BANK_TOTAL", DRIVER)
+        self.assertIn("at32_crc16_plain(buf, AT32_SCRATCH_BANK_SIZE)", DRIVER)
+        self.assertIn("AT32_SCRATCH_BANK_CRC_L", DRIVER)
+        self.assertIn("AT32_SCRATCH_BANK_VALID_L", DRIVER)
+
+    def test_scratchpad_valid_bitmap_is_per_sensor(self):
+        self.assertIn("d->scratch_valid & (1u << ds)", DRIVER)
+
+    def test_scratchpads_report_resolution_and_signed_limits(self):
+        self.assertIn("(s8)sp[2]", DRIVER)
+        self.assertIn("(s8)sp[3]", DRIVER)
+        self.assertIn("9 + ((sp[4] >> 5) & 3)", DRIVER)
+        self.assertIn("crc_ok ? \"ok\" : \"bad\"", DRIVER)
+
+
+class HwmonContractTests(unittest.TestCase):
+    def test_all_sixteen_channels_are_registered(self):
+        info = DRIVER.split("HWMON_CHANNEL_INFO(temp,", 1)[1].split("),", 1)[0]
+        self.assertEqual(info.count("AT32_TEMP_CFG"), 16)
+
+    def test_hwmon_attributes(self):
+        for attr in ("hwmon_temp_input", "hwmon_temp_label", "hwmon_temp_max",
+                     "hwmon_temp_min", "hwmon_temp_fault"):
+            self.assertIn(attr, DRIVER)
+
+    def test_hwmon_is_created_and_removed(self):
+        self.assertIn("hwmon_device_register_with_info", DRIVER)
+        self.assertIn("hwmon_device_unregister", DRIVER)
+        self.assertIn("at32_hwmon_chip", DRIVER)
+
+    def test_label_uses_the_rom(self):
+        self.assertIn("at32_ds18b20_rom(d, channel)", DRIVER)
+        self.assertIn('"%02x-%02x%02x%02x%02x%02x%02x%02x"', DRIVER)
+
+
+class CacheContractTests(unittest.TestCase):
+    def test_module_parameters(self):
+        self.assertIn("module_param(map_cache_ms", DRIVER)
+        self.assertIn("module_param(scratch_cache_ms", DRIVER)
+
+    def test_bank2_uses_a_plain_crc16(self):
+        plain = DRIVER.split("static u16 at32_crc16_plain", 1)[1].split("}", 1)[0]
+        self.assertIn("0xFFFF", plain)
+        self.assertIn("0x1021", plain)
+
+    def test_map_and_scratch_are_separate(self):
+        self.assertIn("AT32_BANK_MAP", DRIVER)
+        self.assertIn("AT32_BANK_SCRATCH", DRIVER)
+        self.assertIn("AT32_SCRATCH_STRIDE", REGS)
+
+
+if __name__ == "__main__":
+    unittest.main()

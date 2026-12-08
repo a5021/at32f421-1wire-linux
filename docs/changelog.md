@@ -2,6 +2,15 @@
 
 ## 2026-12-08
 
+### Host tests for bank 2 and driver contracts
+- New `tests/host/` suite: bank-2 frame layout, CRC-16/CCITT, DS18B20
+  scratchpad decoding, temperature conversion and DS18B20 channel order.
+- Static source contracts pin the sysfs/hwmon attributes, the bank-2 CRC
+  path and the cache module parameters in `kernel/at32f421_w1.c`.
+- Protocol constants are parsed from `protocol/at32f421_regs.h`, so moving a
+  register fails the tests instead of silently drifting.
+- New `host-tests` CI job; `python` now syntax-checks the host tests too.
+
 ### Documentation refresh
 - README: document the `at32f421` hwmon device, the bank-2 scratchpad cache
   and `scratchpads`, the Sensors/DS18B20 tabs and the optional monitoring

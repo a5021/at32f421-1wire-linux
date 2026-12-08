@@ -34,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Syntax-check scripts and HIL
-        run: python3 -m py_compile scripts/*.py tests/hil/*.py
+      - name: Syntax-check scripts and host tests
+        run: python3 -m py_compile scripts/*.py tests/hil/*.py tests/host/*.py
       - name: Check protocol against firmware
         run: |
           git clone --depth 1 -b main \
@@ -46,6 +46,13 @@ jobs:
           else
             echo "firmware checkout unavailable; skipping cross-check"
           fi
+
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bank-2 and driver contract tests
+        run: python3 -m unittest discover -s tests/host -v
 
   web:
     runs-on: ubuntu-latest
