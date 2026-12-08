@@ -27,6 +27,7 @@
 
 #include "at32f421_regs.h"
 #include "at32f421_ioctl.h"
+#include "at32f421_decode.h"
 
 #define AT32_MAP_RETRIES        5
 #define AT32_I2C_RETRIES        3
@@ -204,35 +205,6 @@ static int at32_read_map(struct at32f421 *d)
 	return ret;
 }
 
-static u16 at32_crc16_plain(const u8 *data, size_t len)
-{
-	u16 crc = 0xFFFF;
-	size_t i;
-	int b;
-
-	for (i = 0; i < len; i++) {
-		crc ^= (u16)((u16)data[i] << 8);
-		for (b = 0; b < 8; b++)
-			crc = (crc & 0x8000) ? (u16)((crc << 1) ^ 0x1021)
-					     : (u16)(crc << 1);
-	}
-	return crc;
-}
-
-static u8 at32_crc8_ds18b20(const u8 *data, size_t len)
-{
-	u8 crc = 0;
-	size_t i;
-	int b;
-
-	for (i = 0; i < len; i++) {
-		crc ^= data[i];
-		for (b = 0; b < 8; b++)
-			crc = (crc & 1) ? (u8)((crc >> 1) ^ 0x8C) : (u8)(crc >> 1);
-	}
-	return crc;
-}
-
 static void at32_scratch_invalidate(struct at32f421 *d)
 {
 	d->scratch_valid_cache = false;
@@ -242,7 +214,6 @@ static int at32_read_scratch_locked(struct at32f421 *d)
 {
 	u8 bank = AT32_BANK_SCRATCH;
 	u8 buf[AT32_SCRATCH_BANK_TOTAL];
-	u16 crc, stored;
 	int ret = 0, attempt, off;
 
 	if (d->scratch_valid_cache && scratch_cache_ms &&
@@ -267,14 +238,9 @@ static int at32_read_scratch_locked(struct at32f421 *d)
 		if (ret)
 			break;
 
-		stored = buf[AT32_SCRATCH_BANK_CRC_L] |
-			 ((u16)buf[AT32_SCRATCH_BANK_CRC_H] << 8);
-		crc = at32_crc16_plain(buf, AT32_SCRATCH_BANK_SIZE);
-		if (crc == stored) {
+		if (at32_scratch_bank_crc_ok(buf)) {
 			memcpy(d->scratch, buf, AT32_SCRATCH_BANK_SIZE);
-			d->scratch_valid =
-				buf[AT32_SCRATCH_BANK_VALID_L] |
-				((u16)buf[AT32_SCRATCH_BANK_VALID_H] << 8);
+			d->scratch_valid = at32_scratch_bank_valid(buf);
 			d->scratch_ts = jiffies;
 			d->scratch_valid_cache = true;
 			return 0;
@@ -623,12 +589,12 @@ static ssize_t temps_show(struct device *dev, struct device_attribute *attr,
 	for (u8 i = 0; i < count; i++) {
 		s16 raw = (s16)(map[REG_TEMP + 2 * i] |
 				(map[REG_TEMP + 2 * i + 1] << 8));
+		long mc;
 
-		if (raw == (s16)0x8000)
+		if (!at32_temp_mc(raw, &mc))
 			len += sysfs_emit_at(buf, len, "temp%u=invalid\n", i + 1);
 		else
-			len += sysfs_emit_at(buf, len, "temp%u=%ld\n", i + 1,
-					     (long)raw * 1000 / 16);
+			len += sysfs_emit_at(buf, len, "temp%u=%ld\n", i + 1, mc);
 	}
 	return len;
 }
@@ -669,15 +635,17 @@ static ssize_t scratchpads_show(struct device *dev,
 			continue;
 		if (d->scratch_valid & (1u << ds)) {
 			const u8 *sp = &d->scratch[ds * AT32_SCRATCH_STRIDE];
-			bool crc_ok = at32_crc8_ds18b20(sp, 8) == sp[8];
+			struct at32_scratch_info info;
 
+			at32_scratch_decode(sp, &info);
 			len += scnprintf(out + len, PAGE_SIZE - len,
 				"%d %02x-%02x%02x%02x%02x%02x%02x%02x "
 				"th=%d tl=%d cfg=0x%02x res=%u crc=%s\n",
 				ds, rom[0], rom[1], rom[2], rom[3], rom[4],
 				rom[5], rom[6], rom[7],
-				(s8)sp[2], (s8)sp[3], sp[4],
-				9 + ((sp[4] >> 5) & 3), crc_ok ? "ok" : "bad");
+				info.th, info.tl, info.config,
+				(unsigned)info.resolution,
+				info.crc_ok ? "ok" : "bad");
 		} else {
 			len += scnprintf(out + len, PAGE_SIZE - len,
 				"%d %02x-%02x%02x%02x%02x%02x%02x%02x not-read\n",
@@ -1034,22 +1002,6 @@ static const struct hwmon_channel_info *const at32_hwmon_info[] = {
 	NULL
 };
 
-static const u8 *at32_ds18b20_rom(struct at32f421 *d, int channel)
-{
-	int ds = 0;
-
-	for (int i = 0; i < AT32_DEV_MAX; i++) {
-		const u8 *rom = &d->map[REG_ROMS + 8 * i];
-
-		if (rom[0] != AT32_FAMILY_DS18B20)
-			continue;
-		if (ds == channel)
-			return rom;
-		ds++;
-	}
-	return NULL;
-}
-
 static int at32_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 			   u32 attr, int channel, long *val)
 {
@@ -1077,12 +1029,13 @@ static int at32_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 	case hwmon_temp_input: {
 		s16 raw = (s16)(d->map[REG_TEMP + 2 * channel] |
 				(d->map[REG_TEMP + 2 * channel + 1] << 8));
+		long mc;
 
-		if (raw == (s16)0x8000) {
+		if (!at32_temp_mc(raw, &mc)) {
 			ret = -ENODATA;
 			break;
 		}
-		*val = (long)raw * 1000 / 16;
+		*val = mc;
 		ret = 0;
 		break;
 	}
@@ -1099,9 +1052,14 @@ static int at32_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 			ret = -ENODATA;
 			break;
 		}
-		*val = (long)(s8)d->scratch[channel * AT32_SCRATCH_STRIDE +
-					   (attr == hwmon_temp_max ? 2 : 3)] *
-		       1000;
+		{
+			struct at32_scratch_info info;
+
+			at32_scratch_decode(&d->scratch[channel *
+						AT32_SCRATCH_STRIDE], &info);
+			*val = (long)(attr == hwmon_temp_max ? info.th :
+							       info.tl) * 1000;
+		}
 		ret = 0;
 		break;
 	default:
@@ -1138,7 +1096,7 @@ static int at32_hwmon_read_string(struct device *dev,
 		ret = -ENODEV;
 		goto out;
 	}
-	rom = at32_ds18b20_rom(d, channel);
+	rom = at32_map_ds18b20_rom(d->map, channel);
 	if (!rom) {
 		ret = -ENODEV;
 		goto out;

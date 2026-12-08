@@ -5,6 +5,8 @@
 ### Host tests for bank 2 and driver contracts
 - New `tests/host/` suite: bank-2 frame layout, CRC-16/CCITT, DS18B20
   scratchpad decoding, temperature conversion and DS18B20 channel order.
+- Pure helpers moved to `kernel/at32f421_decode.h` and used by both the
+  driver and `kernel/tests/test_decode.c` (`make -C kernel host-test`).
 - Static source contracts pin the sysfs/hwmon attributes, the bank-2 CRC
   path and the cache module parameters in `kernel/at32f421_w1.c`.
 - Protocol constants are parsed from `protocol/at32f421_regs.h`, so moving a

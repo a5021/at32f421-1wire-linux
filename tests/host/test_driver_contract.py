@@ -10,6 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRIVER = (ROOT / "kernel" / "at32f421_w1.c").read_text()
+DECODE = (ROOT / "kernel" / "at32f421_decode.h").read_text()
 REGS = (ROOT / "protocol" / "at32f421_regs.h").read_text()
 
 
@@ -27,18 +28,20 @@ class SysfsContractTests(unittest.TestCase):
     def test_scratchpads_requires_bank2(self):
         self.assertIn("AT32_BANK_SCRATCH", DRIVER)
         self.assertIn("AT32_SCRATCH_BANK_TOTAL", DRIVER)
-        self.assertIn("at32_crc16_plain(buf, AT32_SCRATCH_BANK_SIZE)", DRIVER)
-        self.assertIn("AT32_SCRATCH_BANK_CRC_L", DRIVER)
-        self.assertIn("AT32_SCRATCH_BANK_VALID_L", DRIVER)
+        self.assertIn("at32_scratch_bank_crc_ok(buf)", DRIVER)
+        self.assertIn("at32_scratch_bank_valid(buf)", DRIVER)
+        self.assertIn("AT32F421_DECODE_H", DECODE)
 
     def test_scratchpad_valid_bitmap_is_per_sensor(self):
         self.assertIn("d->scratch_valid & (1u << ds)", DRIVER)
 
     def test_scratchpads_report_resolution_and_signed_limits(self):
-        self.assertIn("(s8)sp[2]", DRIVER)
-        self.assertIn("(s8)sp[3]", DRIVER)
-        self.assertIn("9 + ((sp[4] >> 5) & 3)", DRIVER)
-        self.assertIn("crc_ok ? \"ok\" : \"bad\"", DRIVER)
+        self.assertIn("at32_scratch_decode(sp, &info)", DRIVER)
+        self.assertIn("info.th", DRIVER)
+        self.assertIn("info.tl", DRIVER)
+        self.assertIn("info.config", DRIVER)
+        self.assertIn("info.resolution", DRIVER)
+        self.assertIn('info.crc_ok ? "ok" : "bad"', DRIVER)
 
 
 class HwmonContractTests(unittest.TestCase):
@@ -57,19 +60,34 @@ class HwmonContractTests(unittest.TestCase):
         self.assertIn("at32_hwmon_chip", DRIVER)
 
     def test_label_uses_the_rom(self):
-        self.assertIn("at32_ds18b20_rom(d, channel)", DRIVER)
+        self.assertIn("at32_map_ds18b20_rom(d->map, channel)", DRIVER)
         self.assertIn('"%02x-%02x%02x%02x%02x%02x%02x%02x"', DRIVER)
+
+
+class DecodeContractTests(unittest.TestCase):
+    def test_driver_uses_the_shared_header(self):
+        self.assertIn('#include "at32f421_decode.h"', DRIVER)
+
+    def test_pure_helpers_live_in_the_header(self):
+        for name in ("at32_crc16_plain", "at32_crc8_ds18b20",
+                     "at32_temp_mc", "at32_scratch_decode",
+                     "at32_map_ds18b20_rom", "at32_scratch_bank_crc_ok"):
+            self.assertIn(name, DECODE)
+
+    def test_header_has_no_kernel_apis(self):
+        for token in ("i2c_", "mutex_", "dev_", "kzalloc", "jiffies"):
+            self.assertNotIn(token, DECODE)
+
+    def test_bank2_uses_a_plain_crc16(self):
+        self.assertIn("at32_crc16_plain", DECODE)
+        self.assertIn("0xFFFF", DECODE)
+        self.assertIn("0x1021", DECODE)
 
 
 class CacheContractTests(unittest.TestCase):
     def test_module_parameters(self):
         self.assertIn("module_param(map_cache_ms", DRIVER)
         self.assertIn("module_param(scratch_cache_ms", DRIVER)
-
-    def test_bank2_uses_a_plain_crc16(self):
-        plain = DRIVER.split("static u16 at32_crc16_plain", 1)[1].split("}", 1)[0]
-        self.assertIn("0xFFFF", plain)
-        self.assertIn("0x1021", plain)
 
     def test_map_and_scratch_are_separate(self):
         self.assertIn("AT32_BANK_MAP", DRIVER)

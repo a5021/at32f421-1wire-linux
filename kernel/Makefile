@@ -8,9 +8,17 @@
 #
 KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD  := $(shell pwd)
+HOSTCC ?= cc
+HOSTCFLAGS ?= -std=c99 -Wall -Wextra -Werror -I. -I../protocol
 
 all:
 	$(MAKE) -C $(KDIR) M=$(PWD) modules
+
+host-test: tests/test_decode
+	./tests/test_decode
+
+tests/test_decode: tests/test_decode.c at32f421_decode.h ../protocol/at32f421_regs.h
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/test_decode.c
 
 install: all
 	$(MAKE) -C $(KDIR) M=$(PWD) modules_install
@@ -18,5 +26,6 @@ install: all
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(PWD) clean
+	rm -f tests/test_decode
 
-.PHONY: all install clean
+.PHONY: all install clean host-test
