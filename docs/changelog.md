@@ -2,6 +2,21 @@
 
 ## 2026-12-08
 
+### Lifetime and ioctl tests
+- `kernel/at32f421_ioctl_check.h` holds the pure ioctl validation rules: raw
+  tx/rx length, pull-up clamp, DS2431 block/window and DS2413 data masking.
+  The driver uses them, and `kernel/tests/test_ioctl.c` (36 checks) exercises
+  the boundaries in `make -C kernel host-test`.
+- Host contracts now pin the driver lifetime (`kref` open/release, active
+  ioctl drain, remove ordering) and the FUSE `ENODEV`/`ENXIO` reopen path
+  (5 checks; 90 host tests total).
+- HIL gained `V33` (invalid ioctl arguments), `V34` (64 simultaneous opens)
+  and `L07` (1wirefs recovers after a client unbind/rebind).  Bench
+  `driver fuse lifecycle`: 29/29.
+- Documentation points at `protocol/` instead of the retired
+  `src/manager.h`/`ow_crc.c` paths; `check_regmap.py` checks the demo I2C
+  address.
+
 ### Protocol compatibility and bench sync
 - `protocol/README.md` is now vendored and CI-compared; it fixes the
   minimum-version policy and the single protocol-change checklist.

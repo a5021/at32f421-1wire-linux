@@ -22,7 +22,7 @@ The shared protocol contract, version policy and change checklist live in
 | `at32f421_w1.ko` | I2C client driver. Exposes sysfs attributes, the `at32f421` hwmon device and `/dev/at32f421_raw`. |
 | `1wirefs` | FUSE3 filesystem at `/run/1wire`, with one directory per 1-Wire device. |
 | `web/` | Zero-dependency bench console with Sensors, DS18B20, mailbox, EEPROM and raw views. |
-| `protocol/` | Shared register-map and ioctl definitions. |
+| `protocol/` | Shared register map, decode helpers, vectors and ioctl definitions. |
 | `overlays/` | Device-tree overlay for the ROCK 3A. |
 | `systemd/` | Ready-to-use service units. |
 | `tests/hil/` | Armbian hardware-in-the-loop tests. |

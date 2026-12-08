@@ -25,6 +25,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
+import glob
 import json
 import os
 import random
@@ -83,6 +84,15 @@ def do_ioctl(fd, request, arg):
         err = ctypes.get_errno()
         raise OSError(err, os.strerror(err))
     return ret
+
+
+def ioctl_errno(fd, request, arg):
+    """Return the errno of an ioctl that is expected to fail, or 0."""
+    try:
+        do_ioctl(fd, request, arg)
+    except OSError as exc:
+        return exc.errno
+    return 0
 
 
 class i2c_msg(ctypes.Structure):
@@ -448,6 +458,7 @@ def _ioc(direction, nr, size):
 
 
 AT32_IOC_DS2431_WINDOW = _ioc(3, 6, 34)  # _IOWR('W', 6, window), size 34
+AT32_IOC_DS2431_READ = _ioc(3, 2, 9)    # _IOWR('W', 2, ds2431_req)
 AT32_IOC_DS2413_READ = _ioc(2, 4, 1)    # _IOR('W', 4, __u8)
 AT32_IOC_DS2413_WRITE = _ioc(1, 5, 1)   # _IOW('W', 5, __u8)
 AT32_IOC_DS2431_WRITE = _ioc(1, 3, 9)   # _IOW('W', 3, ds2431_req)
@@ -696,6 +707,59 @@ def suite_driver(s):
                 return False, "hwmon max/min: %s" % e
             return mx != 0 or mn != 0, "max=%d min=%d" % (mx, mn)
         s.run("V32", "hwmon TH/TL", d32)
+
+        def d33():
+            failures = []
+
+            req = RawReq()
+            req.tx_len = D["REG_RAW_TX_MAX"] + 1
+            if ioctl_errno(fd, AT32_IOC_RAW_XFER,
+                           ctypes.addressof(req)) != errno.EINVAL:
+                failures.append("tx_len")
+
+            req = RawReq()
+            req.rx_len = D["REG_RAW_RX_MAX"] + 1
+            if ioctl_errno(fd, AT32_IOC_RAW_XFER,
+                           ctypes.addressof(req)) != errno.EINVAL:
+                failures.append("rx_len")
+
+            req = Ds2431Req(16)
+            if ioctl_errno(fd, AT32_IOC_DS2431_READ,
+                           ctypes.addressof(req)) != errno.EINVAL:
+                failures.append("read block")
+            if ioctl_errno(fd, AT32_IOC_DS2431_WRITE,
+                           ctypes.addressof(req)) != errno.EINVAL:
+                failures.append("write block")
+
+            win = WinReq(1, 8)
+            if ioctl_errno(fd, AT32_IOC_DS2431_WINDOW,
+                           ctypes.addressof(win)) != errno.EINVAL:
+                failures.append("misaligned window")
+            win = WinReq(0, 33)
+            if ioctl_errno(fd, AT32_IOC_DS2431_WINDOW,
+                           ctypes.addressof(win)) != errno.EINVAL:
+                failures.append("oversize window")
+
+            if ioctl_errno(fd, AT32_IOC_RAW_XFER, 0) != errno.EFAULT:
+                failures.append("null arg")
+            if ioctl_errno(fd, _ioc(0, 99, 0), 0) != errno.ENOTTY:
+                failures.append("unknown ioctl")
+
+            return not failures, "ok" if not failures else ",".join(failures)
+        s.run("V33", "ioctl argument validation", d33)
+
+        def d34():
+            opened = []
+            try:
+                for _ in range(64):
+                    opened.append(os.open(RAW_DEV, os.O_RDWR))
+            finally:
+                for handle in opened:
+                    os.close(handle)
+            with open(SYSFS + "/version") as fh:
+                version = int(fh.read().strip())
+            return version == D["AT32_MAP_VERSION"], "64 simultaneous opens"
+        s.run("V34", "open/close lifetime", d34)
     finally:
         os.close(fd)
 
@@ -966,6 +1030,37 @@ def suite_lifecycle(s):
         got = int(read_file(rtc).strip())
         return base <= got <= base + 120, "set=%d read=%d" % (base, got)
     s.run("L06", "RTC survives bridge reset", l06)
+
+    def l07():
+        dirs = glob.glob(os.path.join(FUSE_ROOT, "devices", "3a-*"))
+        if not dirs:
+            return False, "no DS2413 device"
+        state = os.path.join(dirs[0], "state")
+        try:
+            before = read_file(state).decode().strip()
+        except OSError as exc:
+            return False, "before: %s" % exc
+
+        sh("echo %s > %s/unbind" % (CLIENT, DRIVER), timeout=15)
+        time.sleep(0.5)
+        try:
+            read_file(state)
+            unbound = "read-succeeded"
+        except OSError:
+            unbound = "failed-as-expected"
+
+        sh("echo %s > %s/bind" % (CLIENT, DRIVER), timeout=15)
+        if not wait_file(SYSFS + "/version", 10):
+            return False, "client did not rebind"
+        time.sleep(0.5)
+        try:
+            after = read_file(state).decode().strip()
+        except OSError as exc:
+            return False, "after rebind: %s" % exc
+
+        return (unbound == "failed-as-expected" and after.startswith("0x")), \
+            "%s -> %s -> %s" % (before, unbound, after)
+    s.run("L07", "1wirefs recovers after rebind", l07)
 
 
 # ---------------------------------------------------------------- fault

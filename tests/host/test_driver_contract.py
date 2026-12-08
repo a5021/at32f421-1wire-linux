@@ -29,6 +29,38 @@ class VersionPolicyTests(unittest.TestCase):
         self.assertNotIn("REG_VERSION] < AT32_MAP_VERSION", FUSE)
 
 
+class IoctlContractTests(unittest.TestCase):
+    def test_ioctl_validation_uses_shared_helpers(self):
+        self.assertIn('#include "at32f421_ioctl_check.h"', DRIVER)
+        for name in ("at32_raw_len_ok", "at32_pullup_clamp",
+                     "at32_ds2431_block_ok", "at32_ds2431_window_ok",
+                     "at32_ds2413_data"):
+            self.assertIn(name, DRIVER)
+
+
+class LifetimeContractTests(unittest.TestCase):
+    def test_open_release_use_kref(self):
+        self.assertIn("kref_get(&d->ref)", DRIVER)
+        self.assertIn("kref_put(&d->ref, at32_free)", DRIVER)
+        self.assertIn("READ_ONCE(d->dead)", DRIVER)
+
+    def test_ioctl_drains_inflight_calls(self):
+        self.assertIn("atomic_inc(&d->active)", DRIVER)
+        self.assertIn("atomic_dec_and_test(&d->active)", DRIVER)
+        self.assertIn("wake_up_all(&d->drain)", DRIVER)
+
+    def test_remove_marks_dead_and_waits(self):
+        self.assertIn("WRITE_ONCE(d->dead, true)", DRIVER)
+        self.assertIn("wait_event_timeout(d->drain", DRIVER)
+        self.assertIn("misc_deregister(&d->misc)", DRIVER)
+
+    def test_fuse_raw_call_reopens_once(self):
+        self.assertIn("ENODEV", FUSE)
+        self.assertIn("ENXIO", FUSE)
+        self.assertIn("raw_open_locked", FUSE)
+        self.assertIn("pthread_mutex_lock(&g_fd_lock)", FUSE)
+
+
 class SysfsContractTests(unittest.TestCase):
     def test_expected_attributes_exist(self):
         for attr in ("version", "devices", "temps", "scratchpads", "health",

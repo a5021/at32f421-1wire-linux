@@ -27,12 +27,12 @@
 
 #include "at32f421_regs.h"
 #include "at32f421_ioctl.h"
+#include "at32f421_ioctl_check.h"
 #include "at32f421_decode.h"
 
 #define AT32_MAP_RETRIES        5
 #define AT32_I2C_RETRIES        3
 #define AT32_MAP_CACHE_MS_DEF   100
-#define AT32_PULLUP_MAX_MS      10000
 #define FAULT_UNLOCK_KEY        0xA5u
 
 struct at32f421 {
@@ -289,7 +289,7 @@ static int at32_raw_run(struct at32f421 *d, u8 ctrl, const u8 *tx,
 	unsigned long deadline;
 	int ret;
 
-	if (tx_len > REG_RAW_TX_MAX || rx_len > REG_RAW_RX_MAX)
+	if (!at32_raw_len_ok(tx_len, rx_len))
 		return -EINVAL;
 
 	if (mutex_lock_interruptible(&d->lock))
@@ -422,10 +422,9 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 
 		if (copy_from_user(&raw, (void __user *)arg, sizeof(raw)))
 			return -EFAULT;
-		if (raw.tx_len > REG_RAW_TX_MAX || raw.rx_len > REG_RAW_RX_MAX)
+		if (!at32_raw_len_ok(raw.tx_len, raw.rx_len))
 			return -EINVAL;
-		pullup = (raw.pullup_ms > AT32_PULLUP_MAX_MS)
-			 ? AT32_PULLUP_MAX_MS : raw.pullup_ms;
+		pullup = at32_pullup_clamp(raw.pullup_ms);
 		ret = at32_raw_run(d, raw.ctrl, raw.tx, raw.tx_len,
 				   raw.rx, raw.rx_len, pullup,
 				   (unsigned int)pullup + 5000u,
@@ -437,7 +436,7 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 	case AT32_IOC_DS2431_READ:
 		if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
 			return -EFAULT;
-		if (req.block >= 16)
+		if (!at32_ds2431_block_ok(req.block))
 			return -EINVAL;
 		{
 			u8 tx[4];
@@ -460,9 +459,7 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 
 		if (copy_from_user(&win, (void __user *)arg, sizeof(win)))
 			return -EFAULT;
-		if ((win.offset & 7u) || win.offset >= 128u ||
-		    win.len == 0u || win.len > 32u ||
-		    win.offset + win.len > 128u)
+		if (!at32_ds2431_window_ok(win.offset, win.len))
 			return -EINVAL;
 		tx[0] = 0xCCu;
 		tx[1] = 0xF0u;
@@ -478,7 +475,7 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 	case AT32_IOC_DS2431_WRITE:
 		if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
 			return -EFAULT;
-		if (req.block >= 16)
+		if (!at32_ds2431_block_ok(req.block))
 			return -EINVAL;
 		return at32_eeprom_write(d, &req);
 	case AT32_IOC_DS2413_READ: {
@@ -497,7 +494,7 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 
 		if (copy_from_user(&val, (void __user *)arg, 1))
 			return -EFAULT;
-		data = (u8)((val & 0x03u) | 0xFCu);
+		data = at32_ds2413_data(val);
 		tx[0] = 0xCCu;
 		tx[1] = 0x5Au;
 		tx[2] = data;

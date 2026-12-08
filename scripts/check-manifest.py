@@ -307,6 +307,7 @@ def check_ioctl(_manifest):
         ("IOC_DS2431_WINDOW", "AT32_IOC_DS2431_WINDOW")))
     errors += _compare_ioctls("HIL", hil, ioctls, (
         ("AT32_IOC_RAW_XFER", "AT32_IOC_RAW_XFER"),
+        ("AT32_IOC_DS2431_READ", "AT32_IOC_DS2431_READ"),
         ("AT32_IOC_DS2431_WRITE", "AT32_IOC_DS2431_WRITE"),
         ("AT32_IOC_DS2413_READ", "AT32_IOC_DS2413_READ"),
         ("AT32_IOC_DS2413_WRITE", "AT32_IOC_DS2413_WRITE"),

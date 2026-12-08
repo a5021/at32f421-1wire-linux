@@ -6,8 +6,9 @@ without the bench:
 - `test_protocol.py` — bank-2 frame layout, CRC-16/CCITT, DS18B20
   scratchpad decoding, temperature conversion and DS18B20 channel order.
 - `test_driver_contract.py` — static contracts in `kernel/at32f421_w1.c`
-  (sysfs/hwmon attributes, bank-2 CRC path, cache parameters) and the
-  shared decode header.
+  (sysfs/hwmon attributes, bank-2 CRC path, cache parameters, ioctl
+  validation, open/release and remove lifetime) and the shared decode
+  header.
 - `test_decode_vectors.py` — `web/at32w1web.py` and `at32_ref.py` against the
   canonical CPU-independent vectors in `protocol/at32f421_vectors.json`.
 - `test_sysfs_parse.py` — `scripts/at32f421-metrics.py` and
@@ -17,6 +18,9 @@ without the bench:
 - `kernel/tests/test_decode.c` — the same pure C helpers and vectors that
   the firmware runs (`protocol/at32f421_decode.h` and
   `protocol/at32f421_vectors.h`), built by `make -C kernel host-test`.
+- `kernel/tests/test_ioctl.c` — pure ioctl validation boundaries (raw
+  lengths, pull-up clamp, DS2431 block/window, DS2413 masking), also run by
+  `make -C kernel host-test`.
 
 Run them from the repository root:
 
