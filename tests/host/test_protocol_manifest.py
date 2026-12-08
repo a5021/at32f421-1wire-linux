@@ -70,6 +70,9 @@ class HeaderMirrorTests(unittest.TestCase):
     def test_map_crc_skip_sets_match_manifest(self):
         self.assertEqual(check_manifest.check_crc_skip(MANIFEST), [])
 
+    def test_magic_value_is_named(self):
+        self.assertEqual(check_manifest.check_magic_value(MANIFEST), [])
+
 
 class IoctlMirrorTests(unittest.TestCase):
     def test_ctypes_mirrors_match_ioctl_header(self):

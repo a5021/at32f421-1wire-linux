@@ -163,7 +163,7 @@ static int at32_read_map_locked(struct at32f421 *d)
 				break;
 			}
 		}
-		if (!bad && map[REG_MAGIC] == 0x5Au &&
+		if (!bad && map[REG_MAGIC] == REG_MAGIC_VALUE &&
 		    at32_map_version_compatible(map[REG_VERSION])) {
 			crc = at32_crc16_ccitt(map, sizeof(map));
 			if ((map[REG_MAP_CRC_L] == (u8)(crc & 0xFFu)) &&
@@ -1197,7 +1197,7 @@ static int at32_probe(struct i2c_client *client)
 		dev_err(&client->dev, "bridge header read failed: %d\n", ret);
 		goto err_free;
 	}
-	if (hdr[0] != 0x5Au || !at32_map_version_compatible(hdr[1])) {
+	if (hdr[0] != REG_MAGIC_VALUE || !at32_map_version_compatible(hdr[1])) {
 		dev_err(&client->dev, "not an AT32F421 bridge (magic=0x%02x version=%u)\n",
 			hdr[0], hdr[1]);
 		ret = -ENODEV;

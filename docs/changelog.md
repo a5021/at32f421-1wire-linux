@@ -7,8 +7,11 @@
   vendored from; Linux CI checks out that exact commit and
   `scripts/bench-sync.sh` rejects a stale pin.
 - `REG_MAGIC_VALUE` names the `0x5A` sanity byte in the shared header; the
-  firmware demo, bridge-viz and `check_regmap.py` check it.
-- One extra host test validates the recorded upstream SHA (91 host tests).
+  firmware demo, bridge-viz and `check_regmap.py` check it. The Linux driver,
+  FUSE daemon and HIL suite now use the same constant, and
+  `check-manifest.py` fails if any of them hardcodes `0x5A` again.
+- One extra host test validates the recorded upstream SHA, and another keeps
+  the magic-byte check wired into `check-manifest.py` (92 host tests).
 
 ### Lifetime and ioctl tests
 - `kernel/at32f421_ioctl_check.h` holds the pure ioctl validation rules: raw

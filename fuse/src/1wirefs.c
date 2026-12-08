@@ -199,7 +199,7 @@ static bool map_refresh_locked(void)
 		if (i2c_read_reg(0, map, sizeof(map)))
 			return false;
 	}
-	if (map[REG_MAGIC] != 0x5A ||
+	if (map[REG_MAGIC] != REG_MAGIC_VALUE ||
 	    !at32_map_version_compatible(map[REG_VERSION]))
 		return false;
 	crc = at32_crc16_ccitt(map, sizeof(map));

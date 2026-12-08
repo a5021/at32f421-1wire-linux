@@ -212,7 +212,7 @@ def read_map_valid(i2c, retries=6):
 def map_valid(data):
     if len(data) < 256:
         return False, "short map"
-    if data[reg("REG_MAGIC")] != 0x5A:
+    if data[reg("REG_MAGIC")] != D["REG_MAGIC_VALUE"]:
         return False, "magic 0x%02x" % data[reg("REG_MAGIC")]
     if not (data[reg("REG_FLAGS")] & D["FLAG_SNAPSHOT"]):
         return False, "snapshot flag clear"
@@ -340,7 +340,8 @@ def suite_direct(s):
     try:
         t0 = time.monotonic()
         magic = i2c.read_reg(0x00, 1)[0]
-        s.check("D01", "probe/magic", magic == 0x5A, "0x%02x" % magic,
+        s.check("D01", "probe/magic", magic == D["REG_MAGIC_VALUE"],
+                "0x%02x" % magic,
                 int((time.monotonic() - t0) * 1000))
         base_speed = i2c.read_reg(reg("REG_SPEED"), 1)[0]
         t0 = time.monotonic()

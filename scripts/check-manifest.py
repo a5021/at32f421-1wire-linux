@@ -30,6 +30,8 @@ VECTORS_H = ROOT / "protocol" / "at32f421_vectors.h"
 IOCTL = ROOT / "protocol" / "at32f421_ioctl.h"
 HIL = ROOT / "tests" / "hil" / "hil.py"
 WEB = ROOT / "web" / "at32w1web.py"
+KERNEL = ROOT / "kernel" / "at32f421_w1.c"
+FUSE = ROOT / "fuse" / "src" / "1wirefs.c"
 
 sys.path.insert(0, str(ROOT / "tests" / "host"))
 import at32_ref  # noqa: E402
@@ -334,6 +336,24 @@ def check_web_constants(manifest):
     return errors
 
 
+def check_magic_value(manifest):
+    """Host code must use REG_MAGIC_VALUE, not a bare 0x5A literal."""
+    want = manifest["constants"]["REG_MAGIC_VALUE"]
+    errors = []
+    if want != 0x5A:
+        errors.append("manifest REG_MAGIC_VALUE=%#x, expected 0x5a" % want)
+    for path in (KERNEL, FUSE, HIL):
+        text = path.read_text(encoding="utf-8")
+        label = path.relative_to(ROOT)
+        if "REG_MAGIC_VALUE" not in text:
+            errors.append("%s does not use REG_MAGIC_VALUE" % label)
+        for num, line in enumerate(text.splitlines(), 1):
+            if ("REG_MAGIC" in line or "hdr[0]" in line) and \
+                    re.search(r"0x5[aA]\b", line):
+                errors.append("%s:%d hardcodes the magic byte" % (label, num))
+    return errors
+
+
 def check_firmware(manifest_path, firmware_dir):
     """The vendored manifest and header must match the firmware's copies."""
     firmware = Path(firmware_dir) / "protocol"
@@ -366,13 +386,14 @@ def main():
     errors += check_crc_skip(manifest)
     errors += check_ioctl(manifest)
     errors += check_web_constants(manifest)
+    errors += check_magic_value(manifest)
     if args.firmware is not None:
         errors += check_firmware(args.manifest, args.firmware)
 
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("protocol manifest: header, CRC skip, ioctl and web mirrors match")
+    print("protocol manifest: header, CRC skip, ioctl, magic and web mirrors match")
     return 0
 
 
