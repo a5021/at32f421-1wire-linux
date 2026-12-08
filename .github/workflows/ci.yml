@@ -40,8 +40,12 @@ jobs:
         run: |
           git clone --depth 1 -b main \
             https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
-          if [ -f /tmp/fw/protocol/at32f421_manifest.json ] && \
-             [ -f /tmp/fw/protocol/at32f421_regs.h ]; then
+          files="at32f421_manifest.json at32f421_regs.h at32f421_decode.h at32f421_vectors.json at32f421_vectors.h"
+          ok=1
+          for f in $files; do
+            [ -f /tmp/fw/protocol/$f ] || ok=0
+          done
+          if [ $ok -eq 1 ]; then
             python3 scripts/check-manifest.py --firmware /tmp/fw
           else
             python3 scripts/check-manifest.py

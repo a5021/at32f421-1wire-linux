@@ -81,7 +81,7 @@ def temp_mc(raw):
     The driver uses C integer division, which truncates toward zero.  Python's
     ``//`` floors, so the sign is handled explicitly here.
     """
-    if raw == 0x8000:
+    if raw == 0x8000 or raw == -0x8000:
         return None
     if raw < 0:
         return -((-raw * 1000) // 16)

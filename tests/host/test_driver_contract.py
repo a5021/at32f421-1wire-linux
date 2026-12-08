@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRIVER = (ROOT / "kernel" / "at32f421_w1.c").read_text()
-DECODE = (ROOT / "kernel" / "at32f421_decode.h").read_text()
+DECODE = (ROOT / "protocol" / "at32f421_decode.h").read_text()
 REGS = (ROOT / "protocol" / "at32f421_regs.h").read_text()
 
 

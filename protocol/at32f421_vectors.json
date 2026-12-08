@@ -1,0 +1,144 @@
+{
+  "bank2": [
+    {
+      "crc_ok": true,
+      "cycle": 4660,
+      "frame": "90011e147fff1f0c6791011e147fff1f0c2492011e147fff1f0ce193011e147fff1f0ca294011e147fff1f0c7295011e147fff1f0c3196011e147fff1f0cf497011e147fff1f0cb798011e147fff1f0c4d99011e147fff1f0c0e9a011e147fff1f0ccb9b011e147fff1f0c889c011e147fff1f0c589d011e147fff1f0c1b9e011e147fff1f0cde9f011e147fff1f0c9dd54a05803412",
+      "valid": 32773
+    }
+  ],
+  "crc16_maxim": [
+    {
+      "crc": 47933,
+      "data": "313233343536373839"
+    },
+    {
+      "crc": 39099,
+      "data": "aa0000070001020304050607"
+    },
+    {
+      "crc": 0,
+      "data": ""
+    }
+  ],
+  "crc16_plain": [
+    {
+      "crc": 10673,
+      "data": "313233343536373839"
+    },
+    {
+      "crc": 65535,
+      "data": ""
+    },
+    {
+      "crc": 57840,
+      "data": "00"
+    }
+  ],
+  "crc8_ds18b20": [
+    {
+      "crc": 161,
+      "data": "313233343536373839"
+    },
+    {
+      "crc": 254,
+      "data": "be014b467fff0210"
+    },
+    {
+      "crc": 0,
+      "data": ""
+    }
+  ],
+  "schema": 1,
+  "scratchpads": [
+    {
+      "config": 127,
+      "crc_ok": true,
+      "resolution": 12,
+      "sp": "be014b467fff0210fe",
+      "temp_raw": 446,
+      "th": 75,
+      "tl": 70
+    },
+    {
+      "config": 95,
+      "crc_ok": true,
+      "resolution": 11,
+      "sp": "910180ff5fff1f0c5c",
+      "temp_raw": 401,
+      "th": -128,
+      "tl": -1
+    },
+    {
+      "config": 31,
+      "crc_ok": true,
+      "resolution": 9,
+      "sp": "900119141fff1f0c72",
+      "temp_raw": 400,
+      "th": 25,
+      "tl": 20
+    },
+    {
+      "config": 63,
+      "crc_ok": true,
+      "resolution": 10,
+      "sp": "900119143fff1f0c02",
+      "temp_raw": 400,
+      "th": 25,
+      "tl": 20
+    },
+    {
+      "config": 95,
+      "crc_ok": true,
+      "resolution": 11,
+      "sp": "900119145fff1f0c92",
+      "temp_raw": 400,
+      "th": 25,
+      "tl": 20
+    },
+    {
+      "config": 127,
+      "crc_ok": true,
+      "resolution": 12,
+      "sp": "900119147fff1f0ce2",
+      "temp_raw": 400,
+      "th": 25,
+      "tl": 20
+    },
+    {
+      "config": 127,
+      "crc_ok": false,
+      "resolution": 12,
+      "sp": "be014b467fff0210ff",
+      "temp_raw": 446,
+      "th": 75,
+      "tl": 70
+    }
+  ],
+  "temperatures": [
+    {
+      "mc": 25062,
+      "raw": 401
+    },
+    {
+      "mc": 1000,
+      "raw": 16
+    },
+    {
+      "mc": 0,
+      "raw": 0
+    },
+    {
+      "mc": -62,
+      "raw": -1
+    },
+    {
+      "mc": -1000,
+      "raw": -16
+    },
+    {
+      "mc": null,
+      "raw": -32768
+    }
+  ]
+}

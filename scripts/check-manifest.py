@@ -24,6 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "protocol" / "at32f421_manifest.json"
 REGS = ROOT / "protocol" / "at32f421_regs.h"
+DECODE = ROOT / "protocol" / "at32f421_decode.h"
+VECTORS_JSON = ROOT / "protocol" / "at32f421_vectors.json"
+VECTORS_H = ROOT / "protocol" / "at32f421_vectors.h"
 IOCTL = ROOT / "protocol" / "at32f421_ioctl.h"
 HIL = ROOT / "tests" / "hil" / "hil.py"
 WEB = ROOT / "web" / "at32w1web.py"
@@ -334,8 +337,12 @@ def check_firmware(manifest_path, firmware_dir):
     """The vendored manifest and header must match the firmware's copies."""
     firmware = Path(firmware_dir) / "protocol"
     errors = []
-    for name, local in (("at32f421_manifest.json", Path(manifest_path)),
-                        ("at32f421_regs.h", REGS)):
+    for name, local in (
+            ("at32f421_manifest.json", Path(manifest_path)),
+            ("at32f421_regs.h", REGS),
+            ("at32f421_decode.h", DECODE),
+            ("at32f421_vectors.json", VECTORS_JSON),
+            ("at32f421_vectors.h", VECTORS_H)):
         remote = firmware / name
         if not remote.exists():
             errors.append("firmware protocol file not found: %s" % remote)

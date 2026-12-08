@@ -2,6 +2,18 @@
 
 ## 2026-12-08
 
+### Shared decode helpers
+- `protocol/at32f421_decode.h` is now vendored from the firmware together
+  with `protocol/at32f421_vectors.json` and the generated
+  `protocol/at32f421_vectors.h`.  `kernel/at32f421_decode.h` is gone.
+- The kernel host test and the firmware host test compile the same C
+  vectors (73 checks): CRC-16 plain/Maxim, Dallas CRC-8, temperatures,
+  scratchpad decoding, bank-2 validation and channel order.
+- New `tests/host/test_decode_vectors.py` (7 checks) runs the web daemon and
+  `at32_ref.py` against the same JSON vectors.
+- Bench verification: module rebuilt from the shared header, HIL `driver`
+  13/13 and `fuse` 7/7 (20/20).
+
 ### Shared protocol header
 - `protocol/at32f421_regs.h` is now a byte-for-byte copy of the firmware's
   canonical header, not a hand-maintained mirror.  It carries the complete

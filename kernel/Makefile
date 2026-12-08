@@ -17,7 +17,7 @@ all:
 host-test: tests/test_decode
 	./tests/test_decode
 
-tests/test_decode: tests/test_decode.c at32f421_decode.h ../protocol/at32f421_regs.h
+tests/test_decode: tests/test_decode.c ../protocol/at32f421_decode.h ../protocol/at32f421_regs.h ../protocol/at32f421_vectors.h
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/test_decode.c
 
 install: all
