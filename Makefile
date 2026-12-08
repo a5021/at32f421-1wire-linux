@@ -10,7 +10,7 @@ fuse:
 	$(MAKE) -C fuse
 
 protocol:
-	python3 scripts/check-protocol.py
+	python3 scripts/check-manifest.py
 
 test: protocol fuse
 

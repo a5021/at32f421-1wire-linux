@@ -40,11 +40,11 @@ jobs:
         run: |
           git clone --depth 1 -b main \
             https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
-          if [ -f /tmp/fw/src/manager.h ]; then
-            python3 scripts/check-protocol.py /tmp/fw/src/manager.h
-            python3 scripts/check-crc-skip.py --firmware /tmp/fw
+          python3 scripts/check-manifest.py
+          if [ -f /tmp/fw/protocol/at32f421_manifest.json ]; then
+            cmp protocol/at32f421_manifest.json /tmp/fw/protocol/at32f421_manifest.json
           else
-            echo "firmware checkout unavailable; skipping cross-check"
+            echo "firmware manifest unavailable; skipping cross-check"
           fi
 
   host-tests:

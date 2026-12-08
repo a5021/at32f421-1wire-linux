@@ -17,6 +17,11 @@ RAW_DEV = "/dev/at32f421_raw"
 MAP_SIZE = 256
 MAILBOX_SIZE = 64
 
+# 1-Wire family codes, validated against protocol/at32f421_manifest.json.
+FAMILY_DS18B20 = 0x28
+FAMILY_DS2431 = 0x2D
+FAMILY_DS2413 = 0x3A
+
 # ---- ctypes ABI mirror of protocol/at32f421_ioctl.h ----
 class RawReq(ctypes.Structure):
     _fields_ = [
@@ -149,7 +154,7 @@ def read_temps():
         if off + 8 > len(m):
             break
         rom = m[off:off + 8]
-        if rom[0] != 0x28:
+        if rom[0] != FAMILY_DS18B20:
             continue
         roms.append("%02x-%s" % (rom[0], "".join("%02x" % b for b in rom[1:])))
     for i in range(cnt):
@@ -311,7 +316,7 @@ def ds18b20_base():
         if off + 8 > len(m):
             break
         rom = m[off:off + 8]
-        if rom[0] == 0x28:
+        if rom[0] == FAMILY_DS18B20:
             roms.append(rom)
     sensors = []
     cnt = min(m[4], 16, len(roms))
@@ -714,7 +719,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rom = bytes.fromhex(rom_hex)
             except ValueError:
                 self._json(400, {"error": "bad rom"}); return
-            if rom[0] != 0x28:
+            if rom[0] != FAMILY_DS18B20:
                 self._json(400, {"error": "not a DS18B20"}); return
             try:
                 th = int(body.get("th"))

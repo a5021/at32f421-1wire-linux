@@ -2,6 +2,26 @@
 
 ## 2026-12-08
 
+### Canonical protocol manifest
+- The firmware now owns `protocol/at32f421_manifest.json`, generated from its
+  headers by `tools/protocol_manifest.py`.  The Linux repository vendors the
+  same file byte for byte; `scripts/check-manifest.py` validates the C header,
+  the map CRC-skip sets, the ioctl ABI and the web daemon's local constants
+  against it.
+- New host tests (`tests/host/test_protocol_manifest.py`, 10 checks) cover the
+  bank-2 layout, `OW_*` status values, device families, the raw ioctl struct
+  sizes/offsets and the ctypes mirrors in `web/at32w1web.py` and
+  `tests/hil/hil.py`.  This closes the drift holes for bank 2, `OW_*`, bank
+  selectors, families and ioctl that the old `check-protocol.py` did not see.
+- `web/at32w1web.py` uses named family constants instead of `0x28` literals.
+- The firmware manifest and the Linux copy are compared in both CI pipelines,
+  so a protocol change cannot land on only one side.
+- `scripts/check-protocol.py` and `scripts/check-crc-skip.py` are retired;
+  their coverage now lives in `check-manifest.py`.
+- Bench verification: `make protocol`, 74 host tests, 13 web tests and 31 C
+  checks pass; HIL `driver` 13/13 and `fuse` 7/7 against the deployed
+  firmware (protocol 0x08).
+
 ### Sysfs and hwmon parsing tests
 - New `tests/host/test_sysfs_parse.py` (28 checks): the Prometheus exporter
   against synthetic hwmon/`scratchpads` trees, and the web map/`pio`/`status`

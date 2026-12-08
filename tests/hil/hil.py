@@ -460,6 +460,15 @@ class RawReq(ctypes.Structure):
                 ("flags", ctypes.c_uint8), ("status", ctypes.c_uint8)]
 
 
+class WinReq(ctypes.Structure):
+    _fields_ = [("offset", ctypes.c_uint8), ("len", ctypes.c_uint8),
+                ("data", ctypes.c_uint8 * 32)]
+
+
+class Ds2431Req(ctypes.Structure):
+    _fields_ = [("block", ctypes.c_uint8), ("data", ctypes.c_uint8 * 8)]
+
+
 AT32_IOC_RAW_XFER = _ioc(3, 1, ctypes.sizeof(RawReq))
 
 
@@ -476,11 +485,7 @@ def raw_xfer(fd, ctrl=0, tx=b"", rx_len=0, pullup_ms=0):
 
 
 def ds2431_window(fd, offset, length):
-    import ctypes as C
-    class Win(C.Structure):
-        _fields_ = [("offset", C.c_uint8), ("len", C.c_uint8),
-                    ("data", C.c_uint8 * 32)]
-    w = Win(offset, length)
+    w = WinReq(offset, length)
     do_ioctl(fd, AT32_IOC_DS2431_WINDOW, ctypes.addressof(w))
     return bytes(w.data[:length])
 
@@ -493,15 +498,10 @@ def ds2431_read_all(fd):
 
 
 def ds2431_write(fd, block, data):
-    import ctypes as C
-
-    class Req(C.Structure):
-        _fields_ = [("block", C.c_uint8), ("data", C.c_uint8 * 8)]
-
-    req = Req(block)
+    req = Ds2431Req(block)
     for i, b in enumerate(data):
         req.data[i] = b
-    do_ioctl(fd, AT32_IOC_DS2431_WRITE, C.addressof(req))
+    do_ioctl(fd, AT32_IOC_DS2431_WRITE, ctypes.addressof(req))
 
 
 def ds2413_read(fd):
