@@ -1,5 +1,13 @@
 # Raw 1-Wire mailbox protocol (map version 0x08)
 
+## Version compatibility
+
+The shared policy lives in [`../protocol/README.md`](../protocol/README.md).
+In short: consumers accept `REG_VERSION >= AT32_MAP_VERSION`; a
+backward-compatible addition may keep the version, while removing, moving or
+reinterpreting an existing field requires a bump.  The firmware and Linux are
+updated together, and the bench sync records both repository SHAs.
+
 The bridge keeps the existing 256-byte register map in **bank 0**.  Writing
 `REG_BANK` (`0x4B`) to `1` maps `0x40..0x7F` to a small raw-transaction
 mailbox; writing it back to `0` restores the normal map.  `REG_BANK` is

@@ -12,6 +12,21 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRIVER = (ROOT / "kernel" / "at32f421_w1.c").read_text()
 DECODE = (ROOT / "protocol" / "at32f421_decode.h").read_text()
 REGS = (ROOT / "protocol" / "at32f421_regs.h").read_text()
+FUSE = (ROOT / "fuse" / "src" / "1wirefs.c").read_text()
+
+
+class VersionPolicyTests(unittest.TestCase):
+    def test_header_exposes_the_compatibility_helper(self):
+        self.assertIn("at32_map_version_compatible", REGS)
+        self.assertIn("version >= AT32_MAP_VERSION", REGS)
+
+    def test_driver_uses_the_shared_helper(self):
+        self.assertIn("at32_map_version_compatible", DRIVER)
+        self.assertNotIn("REG_VERSION] >= AT32_MAP_VERSION", DRIVER)
+
+    def test_fuse_uses_the_shared_helper(self):
+        self.assertIn("at32_map_version_compatible", FUSE)
+        self.assertNotIn("REG_VERSION] < AT32_MAP_VERSION", FUSE)
 
 
 class SysfsContractTests(unittest.TestCase):

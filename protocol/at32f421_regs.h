@@ -31,6 +31,14 @@
 #define REG_MAP_SIZE                256u
 #define AT32_MAP_SIZE               REG_MAP_SIZE
 
+/* A consumer compiled against AT32_MAP_VERSION accepts this map version.
+ * The policy is minimum-version: newer maps may add fields, older maps are
+ * rejected.  Keep this in sync with protocol/README.md. */
+static inline bool at32_map_version_compatible(uint8_t version)
+{
+    return version >= AT32_MAP_VERSION;
+}
+
 /* Main register map (bank 0). */
 #define REG_MAGIC                   0x00u
 #define REG_VERSION                 0x01u

@@ -342,7 +342,8 @@ def check_firmware(manifest_path, firmware_dir):
             ("at32f421_regs.h", REGS),
             ("at32f421_decode.h", DECODE),
             ("at32f421_vectors.json", VECTORS_JSON),
-            ("at32f421_vectors.h", VECTORS_H)):
+            ("at32f421_vectors.h", VECTORS_H),
+            ("README.md", ROOT / "protocol" / "README.md")):
         remote = firmware / name
         if not remote.exists():
             errors.append("firmware protocol file not found: %s" % remote)

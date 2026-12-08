@@ -41,6 +41,13 @@ static void test_crc(void)
     }
 }
 
+static void test_compatibility(void)
+{
+    CHECK(at32_map_version_compatible(AT32_MAP_VERSION));
+    CHECK(!at32_map_version_compatible((uint8_t)(AT32_MAP_VERSION - 1u)));
+    CHECK(at32_map_version_compatible((uint8_t)(AT32_MAP_VERSION + 1u)));
+}
+
 static void test_temperature(void)
 {
     for (size_t i = 0; i < at32_vec_temperatures_count; i++) {
@@ -130,6 +137,7 @@ static void test_channel_order(void)
 int main(void)
 {
     test_crc();
+    test_compatibility();
     test_temperature();
     test_scratch_decode();
     test_bank2();

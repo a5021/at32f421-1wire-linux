@@ -50,6 +50,14 @@ class ManifestShapeTests(unittest.TestCase):
                                       "OW_TIMEOUT")):
             self.assertEqual(CONSTANTS[name], index)
 
+    def test_version_policy_is_shared(self):
+        header = (ROOT / "protocol" / "at32f421_regs.h").read_text()
+        self.assertIn("at32_map_version_compatible", header)
+        self.assertIn("version >= AT32_MAP_VERSION", header)
+        self.assertEqual(
+            check_manifest.at32_ref.macro_value("AT32_MAP_VERSION"),
+            CONSTANTS["BRIDGE_MAP_VERSION"])
+
 
 class HeaderMirrorTests(unittest.TestCase):
     def test_linux_header_matches_manifest(self):

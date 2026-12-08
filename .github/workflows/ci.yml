@@ -40,7 +40,7 @@ jobs:
         run: |
           git clone --depth 1 -b main \
             https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
-          files="at32f421_manifest.json at32f421_regs.h at32f421_decode.h at32f421_vectors.json at32f421_vectors.h"
+          files="at32f421_manifest.json at32f421_regs.h at32f421_decode.h at32f421_vectors.json at32f421_vectors.h README.md"
           ok=1
           for f in $files; do
             [ -f /tmp/fw/protocol/$f ] || ok=0

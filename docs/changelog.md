@@ -2,12 +2,23 @@
 
 ## 2026-12-08
 
+### Protocol compatibility and bench sync
+- `protocol/README.md` is now vendored and CI-compared; it fixes the
+  minimum-version policy and the single protocol-change checklist.
+- The driver and `1wirefs` use `at32_map_version_compatible()` instead of
+  open-coded `REG_VERSION` comparisons; the C vector test covers equal,
+  older and newer versions (76 checks).
+- New `scripts/bench-sync.sh` syncs the committed Linux tree and writes
+  `/root/at32f421-bench-sha.json` with both repository SHAs, protocol/driver
+  versions and the installed module/map versions.
+- Host tests gained four version-policy contract checks.
+
 ### Shared decode helpers
 - `protocol/at32f421_decode.h` is now vendored from the firmware together
   with `protocol/at32f421_vectors.json` and the generated
   `protocol/at32f421_vectors.h`.  `kernel/at32f421_decode.h` is gone.
 - The kernel host test and the firmware host test compile the same C
-  vectors (73 checks): CRC-16 plain/Maxim, Dallas CRC-8, temperatures,
+  vectors (76 checks): CRC-16 plain/Maxim, Dallas CRC-8, temperatures,
   scratchpad decoding, bank-2 validation and channel order.
 - New `tests/host/test_decode_vectors.py` (7 checks) runs the web daemon and
   `at32_ref.py` against the same JSON vectors.

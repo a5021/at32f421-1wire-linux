@@ -12,6 +12,9 @@ scratchpad of every DS18B20 in a separate bank. This repository turns those
 interfaces into normal Linux files and attributes. The driver expects bridge
 register-map version `0x08`.
 
+The shared protocol contract, version policy and change checklist live in
+[`protocol/README.md`](protocol/README.md).
+
 ## What this repository provides
 
 | Component | What it does |
