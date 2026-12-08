@@ -2,6 +2,16 @@
 
 ## 2026-12-08
 
+### Shared protocol header
+- `protocol/at32f421_regs.h` is now a byte-for-byte copy of the firmware's
+  canonical header, not a hand-maintained mirror.  It carries the complete
+  register/mailbox map, `OW_*` statuses, bank layout, families, I2C address and
+  the pure map helpers.  `check-manifest.py --firmware` and both CI pipelines
+  compare the header and the manifest.
+- Firmware `manager.h` keeps only implementation declarations; `onewire.h`
+  uses the shared `ow_status_t` value set and `map_crc_skip.h` wraps the shared
+  helper.
+
 ### Canonical protocol manifest
 - The firmware now owns `protocol/at32f421_manifest.json`, generated from its
   headers by `tools/protocol_manifest.py`.  The Linux repository vendors the

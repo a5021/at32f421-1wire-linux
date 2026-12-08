@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Validate the Linux protocol mirrors against the canonical firmware manifest.
 
-The firmware owns the wire contract.  It publishes protocol/at32f421_manifest.json,
-which this repository vendors byte for byte.  This script checks that:
+The firmware owns the wire contract.  It publishes
+protocol/at32f421_manifest.json and protocol/at32f421_regs.h, which this
+repository vendors byte for byte.  This script checks that:
 
   * every register/mailbox/status/command/family constant in the Linux header
     matches the manifest (including the aliases where firmware and Linux use
@@ -55,7 +56,9 @@ ALIASES = {
     "AT32_FAMILY_DS2413": "OW_FAMILY_DS2413",
 }
 
-CHECK_PREFIXES = ("REG_", "MB_", "FLAG_", "HEALTH_", "CMD_", "OW_")
+CHECK_PREFIXES = ("REG_", "MB_", "FLAG_", "HEALTH_", "CMD_", "EVENT_",
+                  "FAULT_", "OW_", "AT32_")
+CHECK_NAMES = {"BRIDGE_MAP_VERSION", "DEV_MAX", "I2C_ADDR7"}
 DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)", re.M)
 RETURN_RE = re.compile(r"\breturn\b(.*?);", re.S)
 
@@ -80,7 +83,8 @@ def check_header(manifest):
     errors = []
     checked = 0
     for name in sorted(_linux_define_names(text)):
-        if name not in ALIASES and not name.startswith(CHECK_PREFIXES):
+        if (name not in ALIASES and name not in CHECK_NAMES and
+                not name.startswith(CHECK_PREFIXES)):
             continue
         canonical = ALIASES.get(name, name)
         checked += 1
@@ -327,13 +331,17 @@ def check_web_constants(manifest):
 
 
 def check_firmware(manifest_path, firmware_dir):
-    """The vendored manifest must be identical to the firmware's copy."""
-    firmware = Path(firmware_dir) / "protocol" / "at32f421_manifest.json"
-    if not firmware.exists():
-        return ["firmware manifest not found: %s" % firmware]
-    if Path(manifest_path).read_bytes() != firmware.read_bytes():
-        return ["vendored manifest differs from %s" % firmware]
-    return []
+    """The vendored manifest and header must match the firmware's copies."""
+    firmware = Path(firmware_dir) / "protocol"
+    errors = []
+    for name, local in (("at32f421_manifest.json", Path(manifest_path)),
+                        ("at32f421_regs.h", REGS)):
+        remote = firmware / name
+        if not remote.exists():
+            errors.append("firmware protocol file not found: %s" % remote)
+        elif local.read_bytes() != remote.read_bytes():
+            errors.append("%s differs from %s" % (local, remote))
+    return errors
 
 
 def main():
