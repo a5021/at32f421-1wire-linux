@@ -382,6 +382,69 @@ static int raw_ds2431_write(uint8_t block, const uint8_t data[8])
 	return raw_call(AT32_IOC_DS2431_WRITE, &req);
 }
 
+static uint8_t ds18b20_crc8(const uint8_t *data, size_t len)
+{
+	uint8_t crc = 0;
+
+	for (size_t i = 0; i < len; i++) {
+		crc ^= data[i];
+		for (int b = 0; b < 8; b++)
+			crc = (crc & 1) ? (uint8_t)((crc >> 1) ^ 0x8c)
+					: (uint8_t)(crc >> 1);
+	}
+	return crc;
+}
+
+/* Match ROM + Read Scratchpad.  Back-to-back frames can be dropped by the
+ * bridge, so retry a few times before giving up. */
+static int raw_ds18b20_scratch(const uint8_t rom[8], uint8_t sp[9])
+{
+	struct at32_raw_req req;
+
+	for (int attempt = 0; attempt < 3; attempt++) {
+		memset(&req, 0, sizeof(req));
+		req.tx[0] = 0x55;
+		memcpy(&req.tx[1], rom, 8);
+		req.tx[9] = 0xbe;
+		req.tx_len = 10;
+		req.rx_len = 9;
+		if (!raw_call(AT32_IOC_RAW_XFER, &req) && req.status == OW_OK) {
+			memcpy(sp, req.rx, 9);
+			return 0;
+		}
+		if (attempt < 2)
+			usleep(50000);
+	}
+	return -EIO;
+}
+
+/* Reproduce the w1_therm w1_slave layout from a live scratchpad read. */
+static int format_w1_slave(const uint8_t rom[8], char *text, size_t size)
+{
+	uint8_t sp[9];
+	char hex[27];
+	uint8_t crc;
+	int16_t raw;
+
+	if (raw_ds18b20_scratch(rom, sp))
+		return -EIO;
+
+	for (int i = 0; i < 9; i++)
+		snprintf(&hex[i * 3], sizeof(hex) - (size_t)i * 3, "%02x ", sp[i]);
+	hex[26] = '\0';
+
+	crc = ds18b20_crc8(sp, 8);
+	raw = (int16_t)(sp[0] | (sp[1] << 8));
+	if (raw == (int16_t)0x8000)
+		snprintf(text, size, "%s : crc=%02x %s\nt=invalid\n", hex, crc,
+			 crc == sp[8] ? "YES" : "NO");
+	else
+		snprintf(text, size, "%s : crc=%02x %s\n%s t=%d\n", hex, crc,
+			 crc == sp[8] ? "YES" : "NO", hex,
+			 (int)(raw * 1000 / 16));
+	return 0;
+}
+
 static int raw_ds2413_read(uint8_t *value)
 {
 	return raw_call(AT32_IOC_DS2413_READ, value);
@@ -660,6 +723,12 @@ static int fallback_device_file(const char *id, uint8_t family,
 			snprintf(text, sizeof(text), "invalid\n");
 		else
 			snprintf(text, sizeof(text), "%d\n", (int)(raw * 1000 / 16));
+	} else if (family == AT32_FAMILY_DS18B20 && !strcmp(file, "w1_slave")) {
+		int ret = format_w1_slave(&map[REG_ROMS + 8u * index],
+					  text, sizeof(text));
+
+		if (ret)
+			return ret;
 	} else if (family == AT32_FAMILY_DS2431 && !strcmp(file, "eeprom")) {
 		return copy_out((const char *)&map[REG_EEPROM], 8, buf, size, off);
 	} else if (family == AT32_FAMILY_DS2413 && !strcmp(file, "state")) {

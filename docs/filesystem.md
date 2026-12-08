@@ -19,6 +19,7 @@
       id           device id (text)
       family       "28" (text)
       temperature  milli-degrees Celsius (text)
+      w1_slave     scratchpad lines matching the w1_therm layout
     2d-<rom>/
       id
       family
@@ -50,6 +51,10 @@ ordinal; the ROM order follows the bridge's device ordinal.
   reaches its idle window; subsequent writes are faster.
 - DS2413 `output` uses `/dev/at32f421_raw`.  Without that device, DS2431
   falls back to the map (block 0 only).
+- DS18B20 `w1_slave` issues `Match ROM` + `Read Scratchpad` through
+  `/dev/at32f421_raw` (three attempts, 50 ms apart), because the kernel w1
+  master is intentionally not bound.  It prints the nine scratchpad bytes,
+  the CRC-8 verdict and `t=<milli°C>`, matching the w1_therm format.
 - DS2413 `state` reads the driver's `/sys/bus/i2c/devices/<bus>-0042/pio`
   attribute.  The bridge samples the PIO byte once per cycle and mirrors it
   into the raw-mailbox RX window, so this is a short register read with no

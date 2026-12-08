@@ -2,6 +2,15 @@
 
 ## 2026-12-08
 
+### `1wirefs` `w1_slave` and bench verification
+- `1wirefs` now synthesises `/run/1wire/devices/28-*/w1_slave` from a live
+  `Match ROM` + `Read Scratchpad` through `/dev/at32f421_raw`, with CRC-8
+  verdict and the standard `t=<milli°C>` line.  Previously the file was
+  listed but read failed because the kernel w1 master is not bound.
+- HIL `fuse` suite gained `F36` (`w1_slave` format/CRC, temperature parity).
+- Stage 2 verified on the bench: module rebuilt from `7929550`, HIL
+  `driver fuse` 19/19, host tests 36 Python + 31 C checks.
+
 ### Host tests for bank 2 and driver contracts
 - New `tests/host/` suite: bank-2 frame layout, CRC-16/CCITT, DS18B20
   scratchpad decoding, temperature conversion and DS18B20 channel order.

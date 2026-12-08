@@ -832,6 +832,43 @@ def suite_fuse(s):
         return True, "latches=%s restored=%d" % (seen, orig)
     s.run("F35", "DS2413 latches/pins", f35)
 
+    def f36():
+        slaves = []
+        for root, dirs, files in os.walk(FUSE_ROOT + "/devices"):
+            if "w1_slave" in files:
+                slaves.append(os.path.join(root, "w1_slave"))
+        if not slaves:
+            return False, "no w1_slave"
+        for path in slaves:
+            text = read_file(path).decode("ascii", "replace")
+            lines = text.strip().splitlines()
+            if len(lines) != 2:
+                return False, "%s: %d lines" % (path, len(lines))
+            head, second = lines
+            hexpart, _, tail = head.partition(" : crc=")
+            words = hexpart.split()
+            if len(words) != 9 or any(len(w) != 2 for w in words):
+                return False, "%s: %r" % (path, hexpart)
+            crc_txt, _, verdict = tail.partition(" ")
+            if len(crc_txt) != 2 or verdict != "YES":
+                return False, "%s: crc=%s" % (path, tail)
+            stamp, _, tpart = second.partition(" t=")
+            if stamp.split() != words:
+                return False, "%s: mismatch" % path
+            try:
+                mc = int(tpart)
+            except ValueError:
+                return False, "%s: t=%r" % (path, tpart)
+            ref = os.path.join(os.path.dirname(path), "temperature")
+            try:
+                want = read_file(ref).decode().strip()
+            except OSError:
+                want = "invalid"
+            if want != "invalid" and abs(mc - int(want)) > 2000:
+                return False, "%s: t=%d vs %s" % (path, mc, want)
+        return True, "%d slaves crc=YES" % len(slaves)
+    s.run("F36", "w1_slave format/CRC", f36)
+
 
 # ---------------------------------------------------------------- lifecycle
 
