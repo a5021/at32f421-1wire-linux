@@ -34,6 +34,14 @@ if ! git -C "$FIRMWARE_DIR" rev-parse --git-dir >/dev/null 2>&1; then
     exit 1
 fi
 
+PINNED_SHA="$(tr -d '[:space:]' < "$LINUX_DIR/protocol/UPSTREAM_SHA")"
+LATEST_PROTOCOL_SHA="$(git -C "$FIRMWARE_DIR" log -1 --format=%H -- protocol)"
+if [ "$PINNED_SHA" != "$LATEST_PROTOCOL_SHA" ]; then
+    echo "protocol/UPSTREAM_SHA is stale: pinned $PINNED_SHA" >&2
+    echo "latest firmware protocol commit: $LATEST_PROTOCOL_SHA" >&2
+    exit 1
+fi
+
 LINUX_DIRTY="$(git -C "$LINUX_DIR" status --porcelain)"
 FIRMWARE_DIRTY="$(git -C "$FIRMWARE_DIR" status --porcelain)"
 if [ -n "$LINUX_DIRTY$FIRMWARE_DIRTY" ] && [ "$ALLOW_DIRTY" != 1 ]; then

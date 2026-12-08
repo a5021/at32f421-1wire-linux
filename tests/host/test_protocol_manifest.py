@@ -58,6 +58,10 @@ class ManifestShapeTests(unittest.TestCase):
             check_manifest.at32_ref.macro_value("AT32_MAP_VERSION"),
             CONSTANTS["BRIDGE_MAP_VERSION"])
 
+    def test_upstream_sha_is_recorded(self):
+        sha = (ROOT / "protocol" / "UPSTREAM_SHA").read_text().strip()
+        self.assertRegex(sha, r"^[0-9a-f]{40}$")
+
 
 class HeaderMirrorTests(unittest.TestCase):
     def test_linux_header_matches_manifest(self):

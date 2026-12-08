@@ -2,6 +2,14 @@
 
 ## 2026-12-08
 
+### Reproducible protocol CI
+- `protocol/UPSTREAM_SHA` pins the firmware commit the shared files were
+  vendored from; Linux CI checks out that exact commit and
+  `scripts/bench-sync.sh` rejects a stale pin.
+- `REG_MAGIC_VALUE` names the `0x5A` sanity byte in the shared header; the
+  firmware demo, bridge-viz and `check_regmap.py` check it.
+- One extra host test validates the recorded upstream SHA (91 host tests).
+
 ### Lifetime and ioctl tests
 - `kernel/at32f421_ioctl_check.h` holds the pure ioctl validation rules: raw
   tx/rx length, pull-up clamp, DS2431 block/window and DS2413 data masking.

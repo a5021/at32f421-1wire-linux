@@ -41,6 +41,7 @@ static inline bool at32_map_version_compatible(uint8_t version)
 
 /* Main register map (bank 0). */
 #define REG_MAGIC                   0x00u
+#define REG_MAGIC_VALUE             0x5Au   /* sanity byte stored in REG_MAGIC */
 #define REG_VERSION                 0x01u
 #define REG_FLAGS                   0x02u
 #define REG_DEVICES                 0x03u

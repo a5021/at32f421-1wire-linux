@@ -38,18 +38,14 @@ jobs:
         run: python3 -m py_compile scripts/*.py tests/hil/*.py tests/host/*.py
       - name: Check protocol against firmware
         run: |
-          git clone --depth 1 -b main \
-            https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
-          files="at32f421_manifest.json at32f421_regs.h at32f421_decode.h at32f421_vectors.json at32f421_vectors.h README.md"
-          ok=1
-          for f in $files; do
-            [ -f /tmp/fw/protocol/$f ] || ok=0
-          done
-          if [ $ok -eq 1 ]; then
+          upstream="$(tr -d '[:space:]' < protocol/UPSTREAM_SHA)"
+          git clone https://github.com/a5021/at32f421-1wire.git /tmp/fw || true
+          if [ -d /tmp/fw/.git ]; then
+            git -C /tmp/fw checkout --detach "$upstream"
             python3 scripts/check-manifest.py --firmware /tmp/fw
           else
             python3 scripts/check-manifest.py
-            echo "firmware protocol files unavailable; skipping cross-check"
+            echo "firmware checkout unavailable; skipping cross-check"
           fi
 
   host-tests:

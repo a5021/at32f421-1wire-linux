@@ -123,6 +123,7 @@
     "REG_LOG_DATA": 89,
     "REG_LOG_OFFSET": 88,
     "REG_MAGIC": 0,
+    "REG_MAGIC_VALUE": 90,
     "REG_MAP_CRC_H": 100,
     "REG_MAP_CRC_L": 99,
     "REG_MAP_SIZE": 256,
