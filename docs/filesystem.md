@@ -10,6 +10,7 @@
     health         "health=0xNN err_bus=N" (text)
     speed          slave timing, 100 or 400 (read/write)
     rtc            Unix seconds (read/write)
+    paused         manager pause flag (read-only)
     raw            full 256-byte map (binary, read-only)
     rescan         write anything to request a new ROM search
     reset          write anything to reset the bridge (recovery)

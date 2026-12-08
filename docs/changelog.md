@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-08
+
+### Documentation refresh
+- README: document the `at32f421` hwmon device, the bank-2 scratchpad cache
+  and `scratchpads`, the Sensors/DS18B20 tabs and the optional monitoring
+  links.  The firmware target is now `main` (the bank-2 cache is untagged).
+- `docs/filesystem.md`: list the read-only `bridge/paused` file.
+- `docs/web.md`: mention the Grafana header link and clarify that Netdata and
+  Grafana are auxiliary and not required by the driver or console.
+
 ## 2026-12-06
 
 ### Grafana dashboard

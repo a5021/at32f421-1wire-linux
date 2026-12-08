@@ -7,7 +7,8 @@ Linux support for the **AT32F421 1-Wire-to-I2C bridge**.
 The bridge is a small board that owns a 1-Wire bus and exposes it over I2C at
 address `0x42`. It scans the bus and keeps a 256-byte register map fresh:
 device ROMs, DS18B20 temperatures, DS2431 data and bridge health. It also
-samples the DS2413 PIO line once per cycle. This repository turns those
+samples the DS2413 PIO line once per cycle and caches the last good 9-byte
+scratchpad of every DS18B20 in a separate bank. This repository turns those
 interfaces into normal Linux files and attributes. The driver expects bridge
 register-map version `0x08`.
 
@@ -15,8 +16,9 @@ register-map version `0x08`.
 
 | Component | What it does |
 |---|---|
-| `at32f421_w1.ko` | I2C client driver. Exposes sysfs attributes and `/dev/at32f421_raw`. |
+| `at32f421_w1.ko` | I2C client driver. Exposes sysfs attributes, the `at32f421` hwmon device and `/dev/at32f421_raw`. |
 | `1wirefs` | FUSE3 filesystem at `/run/1wire`, with one directory per 1-Wire device. |
+| `web/` | Zero-dependency bench console with Sensors, DS18B20, mailbox, EEPROM and raw views. |
 | `protocol/` | Shared register-map and ioctl definitions. |
 | `overlays/` | Device-tree overlay for the ROCK 3A. |
 | `systemd/` | Ready-to-use service units. |
@@ -26,13 +28,20 @@ register-map version `0x08`.
 
 | Device | Function | Linux access |
 |---|---|---|
-| DS18B20 | temperature sensor | `temperature` (read) |
+| DS18B20 | temperature sensor | `temperature` (read); hwmon `tempN_input` / `tempN_label` / `tempN_max` / `tempN_min` / `tempN_fault` |
 | DS2431 | 128-byte EEPROM | `eeprom` (block read/write) |
 | DS2413 | two-channel PIO | `state` (read), `output` (write 0..3) |
 
-**Status:** temperatures, DS2431 EEPROM read/write, DS2413 PIO, bridge
-controls and 400 kHz mode are stable.  The driver sets the bridge RTC from
-host time at probe when it is unset or more than 60 s off.
+Every DS18B20 also gets a `scratchpads` entry in the driver's sysfs directory
+with TH, TL, configuration, resolution and CRC, sourced from the bridge's
+scratchpad bank.
+
+**Status:** temperatures, DS18B20 scratchpad caching and editing, DS2431
+EEPROM read/write, DS2413 PIO, bridge controls and 400 kHz mode are stable.
+The `at32f421` hwmon device exposes the DS18B20 temperatures and TH/TL limits
+to `lm-sensors`.  The optional web console has large DS18B20 cards and a
+seven-line trend chart.  The driver sets the bridge RTC from host time at
+probe when it is unset or more than 60 s off.
 
 ## Architecture
 
@@ -113,8 +122,19 @@ Kernel sysfs:
 cat /sys/bus/i2c/devices/3-0042/version
 cat /sys/bus/i2c/devices/3-0042/devices
 cat /sys/bus/i2c/devices/3-0042/temps
+cat /sys/bus/i2c/devices/3-0042/scratchpads
 cat /sys/bus/i2c/devices/3-0042/health
 cat /sys/bus/i2c/devices/3-0042/pio
+```
+
+hwmon (`lm-sensors`):
+
+```sh
+sensors
+cat /sys/class/hwmon/hwmon*/temp1_input
+cat /sys/class/hwmon/hwmon*/temp1_label   # 28-<rom>
+cat /sys/class/hwmon/hwmon*/temp1_max     # TH
+cat /sys/class/hwmon/hwmon*/temp1_min     # TL
 ```
 
 FUSE filesystem:
@@ -178,8 +198,11 @@ It reads the sysfs/ioctl ABI and exposes everything down to the register
 bits: temperatures, DS2413 latches/pins, the 256-byte register map, the
 64-byte raw mailbox, the DS2431 EEPROM (with a block write editor), the
 diagnostics and event-log registers, raw 1-Wire transactions, fault
-injection and service controls.  Live updates arrive over Server-Sent
-Events; no build step or external assets are required.
+injection and service controls.  The **Sensors** tab shows one large card per
+DS18B20 plus a seven-line trend chart; the **DS18B20** tab reads every
+scratchpad and allows editing TH, TL and the configuration byte inline
+(resolution dropdown, Save writes RAM + EEPROM).  Live updates arrive
+over Server-Sent Events; no build step or external assets are required.
 
 Configuration: `/etc/at32f421-web.conf` (port, bind address, bus, addr).
 The service is `at32f421-web.service`.  A second alias listener on port
@@ -187,6 +210,10 @@ The service is `at32f421-web.service`.  A second alias listener on port
 the console is a bench tool, so bind it to a trusted network.  State-changing
 POSTs are still refused when the `Origin` header does not match the request
 `Host`, and no CORS headers are sent.  See `docs/web.md` for the API.
+
+The header also links to the optional monitoring stack: Netdata on `:19999`
+and Grafana on `:3000`.  Both are auxiliary and not required by the driver;
+see [`docs/grafana.md`](docs/grafana.md) for the Prometheus/Grafana setup.
 
 ## Hardware-in-the-loop tests
 
@@ -216,13 +243,20 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 - The DS2413 `state` file reports the raw hardware byte; on the bench the
   latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.  `latches` and
   `pins` decode that byte into normal 0..3 values.
+- hwmon registers 16 temperature channels because that is the bridge limit;
+  channels without a DS18B20 return `-ENODEV`, so `sensors` shows them as
+  `N/A`.  TH/TL come from the cached scratchpad and read `N/A` until the
+  first successful scratchpad pass.
 - The bridge tracks up to 16 devices.
 
 ## Related repository
 
 Hardware, firmware and bench tools live in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
-This driver targets firmware `v0.8.4` (register map `0x08`).
+This driver targets firmware `main` (register map `0x08`).  The bank-2
+scratchpad cache and `scratchpads` attribute require a firmware build with
+the scratchpad bank; older `v0.8.4` firmware still works for temperatures,
+EEPROM and PIO.
 
 ## License
 

@@ -82,7 +82,7 @@ Up to four SSE clients are served concurrently; more get HTTP 503.
   touch screens a tap pins the tooltip.
 
 
-## Netdata
+## Monitoring links
 
 The bench runs Netdata on `:19999` (enabled at boot).  It auto-discovers the
 `at32f421` hwmon device and plots one line per DS18B20, labelled with the ROM
@@ -91,6 +91,13 @@ id.  Configuration: bind `0.0.0.0:19999`, `update every = 2`, dbengine with a
 dashboard's Sensors → temperature page, where the seven DS18B20 lines are
 labelled with their ROM ids.
 
+The header also links to the optional Prometheus/Grafana dashboard on
+`:3000`.  Grafana is heavy for the ROCK 3A, so it is kept stopped when not
+in use; start it with `systemctl start grafana-server`.  See
+[`grafana.md`](grafana.md) for the stack and the `at32f421-metrics.py`
+textfile exporter.  Neither service is required by the console, the driver
+or `1wirefs`.
+
 
 ## Sensors tab
 
@@ -98,3 +105,12 @@ The **Sensors** tab shows only the DS18B20 channels: one large card per
 sensor (ROM, temperature in 42 px, TH/TL, resolution, CRC) and a full-width
 seven-line trend chart.  History is kept in the browser (600 points at 2 s,
 about 20 minutes) and polling stops while the tab is inactive.
+
+## DS18B20 tab
+
+The **DS18B20** tab lists every sensor's scratchpad: ROM, temperature,
+status, TH, TL, resolution, configuration, CRC and the raw nine bytes.  TH,
+TL and resolution are edited inline; **Save** writes the scratchpad in RAM
+(`0x4E`) and copies it to EEPROM (`0x48` with a strong pull-up).  The API
+also accepts `save:false` for a RAM-only write.  The page re-reads the
+scratchpad through the same Match ROM + `0xBE` path described above.
