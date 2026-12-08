@@ -117,6 +117,20 @@ def read_mailbox():
         return None
     return b
 
+def map_temp_mc(m, i):
+    """Decode REG_TEMP[i] as a signed DS18B20 value.
+
+    The register is a signed int16 and the driver truncates toward zero, so
+    raw -1 is -62 mC, not -63.  0x8000 means "no conversion".
+    """
+    off = 0x10 + 2 * i
+    raw = int.from_bytes(m[off:off + 2], "little", signed=True)
+    if raw == -32768:
+        return None
+    if raw < 0:
+        return -((-raw * 1000) // 16)
+    return (raw * 1000) // 16
+
 def read_temps():
     # The bridge map is the only source: the driver intentionally does not
     # register w1 slaves.  REG_DS18B20 (0x04) is the sensor count; REG_TEMP
@@ -139,11 +153,7 @@ def read_temps():
             continue
         roms.append("%02x-%s" % (rom[0], "".join("%02x" % b for b in rom[1:])))
     for i in range(cnt):
-        raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
-        if raw == 0x8000:
-            mc = None
-        else:
-            mc = (raw * 1000) // 16
+        mc = map_temp_mc(m, i)
         dev = roms[i] if i < len(roms) else "temp%u" % (i + 1)
         out.append({"id": dev, "mc": mc})
     return out
@@ -306,12 +316,11 @@ def ds18b20_base():
     sensors = []
     cnt = min(m[4], 16, len(roms))
     for i in range(cnt):
-        raw = m[0x10 + 2 * i] | (m[0x10 + 2 * i + 1] << 8)
         sensors.append({
             "index": i,
             "rom": "%02x-%s" % (roms[i][0],
                                 "".join("%02x" % b for b in roms[i][1:])),
-            "temp_mc": None if raw == 0x8000 else (raw * 1000) // 16,
+            "temp_mc": map_temp_mc(m, i),
             "status": m[0x30 + i] if 0x30 + i < len(m) else 0xFF,
         })
     return sensors

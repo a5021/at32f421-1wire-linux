@@ -2,6 +2,16 @@
 
 ## 2026-12-08
 
+### Sysfs and hwmon parsing tests
+- New `tests/host/test_sysfs_parse.py` (28 checks): the Prometheus exporter
+  against synthetic hwmon/`scratchpads` trees, and the web map/`pio`/`status`
+  readers against a fake register map and bridge files.
+- Fix: web map temperatures were decoded as unsigned, so negative readings
+  showed up as huge positive values.  Both `read_temps()` and
+  `ds18b20_base()` now use a signed-int16 helper that truncates toward zero
+  like the driver (`-1` raw -> `-62` m°C).
+- The metrics exporter now closes its sysfs file handles.
+
 ### `1wirefs` `w1_slave` and bench verification
 - `1wirefs` now synthesises `/run/1wire/devices/28-*/w1_slave` from a live
   `Match ROM` + `Read Scratchpad` through `/dev/at32f421_raw`, with CRC-8

@@ -33,8 +33,10 @@ def read_temps(hwmon):
             continue
         label = os.path.join(hwmon, "temp%s_label" % m.group(1))
         try:
-            rom = open(label).read().strip()
-            mc = int(open(path).read().strip())
+            with open(label) as fh:
+                rom = fh.read().strip()
+            with open(path) as fh:
+                mc = int(fh.read().strip())
         except (OSError, ValueError):
             continue
         if rom.startswith("28-"):
@@ -45,7 +47,8 @@ def read_temps(hwmon):
 def read_scratchpads():
     out = {}
     try:
-        lines = open(SYSFS).read().splitlines()
+        with open(SYSFS) as fh:
+            lines = fh.read().splitlines()
     except OSError:
         return out
     for line in lines:

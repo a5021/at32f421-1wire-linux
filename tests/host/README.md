@@ -8,6 +8,10 @@ without the bench:
 - `test_driver_contract.py` — static contracts in `kernel/at32f421_w1.c`
   (sysfs/hwmon attributes, bank-2 CRC path, cache parameters) and the
   shared decode header.
+- `test_sysfs_parse.py` — `scripts/at32f421-metrics.py` and
+  `web/at32w1web.py` against synthetic sysfs/hwmon trees: hwmon discovery,
+  `tempN_input`/`label` units, `scratchpads` lines, map temperature
+  decoding, `pio` forms and the `status` aggregator.
 - `kernel/tests/test_decode.c` — the same pure helpers compiled as C and
   run by `make -C kernel host-test`.
 
