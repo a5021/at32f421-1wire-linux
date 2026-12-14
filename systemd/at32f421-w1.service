@@ -5,9 +5,7 @@ Before=1wirefs.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/at32f421.conf
-ExecStart=/sbin/modprobe at32f421_w1
-ExecStart=/bin/sh -c 'bus=$${AT32_BUS:-3}; addr=$${AT32_ADDR:-0x42}; dev=$$(printf "%d-%04x" "$$bus" "$$((addr))"); test -e /sys/bus/i2c/devices/$$dev || echo at32f421_w1 $$addr > /sys/bus/i2c/devices/i2c-$$bus/new_device'
+ExecStart=/usr/local/sbin/at32f421-instantiate
 RemainAfterExit=yes
 
 [Install]

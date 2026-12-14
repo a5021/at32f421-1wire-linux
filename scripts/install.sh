@@ -100,6 +100,8 @@ install -D -m 0644 "$ROOT/systemd/1wirefs.service" /etc/systemd/system/1wirefs.s
 install -D -m 0644 "$ROOT/systemd/at32f421-w1@.service" /etc/systemd/system/at32f421-w1@.service
 install -D -m 0644 "$ROOT/systemd/1wirefs@.service" /etc/systemd/system/1wirefs@.service
 install -D -m 0644 "$ROOT/systemd/90-at32f421.rules" /etc/udev/rules.d/90-at32f421.rules
+install -D -m 0755 "$ROOT/scripts/at32f421-instantiate.sh" /usr/local/sbin/at32f421-instantiate
+install -D -m 0755 "$ROOT/scripts/at32f421-fuse.sh" /usr/local/sbin/at32f421-fuse
 udevadm control --reload-rules 2>/dev/null || true
 
 if [ ! -f /etc/at32f421.conf ]; then
