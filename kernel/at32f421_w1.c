@@ -1448,9 +1448,15 @@ static u8 at32_w1_read_byte_cb(void *data)
 static void at32_w1_write_byte_cb(void *data, u8 byte)
 {
 	struct at32f421 *d = data;
+	u16 ms = d->w1_pullup_ms;
+	u8 ctrl = MB_CTRL_NO_RESET;
 
-	(void)at32_w1_raw(d, MB_CTRL_NO_RESET, &byte, 1, NULL, 0, 0, 1000,
-			  NULL);
+	if (ms) {
+		ctrl |= MB_CTRL_STRONG;
+		d->w1_pullup_ms = 0;
+	}
+	(void)at32_w1_raw(d, ctrl, &byte, 1, NULL, 0, ms,
+			  ms ? (unsigned int)ms + 2000u : 1000u, NULL);
 }
 
 static u8 at32_w1_read_block_cb(void *data, u8 *buf, int len)
@@ -1474,9 +1480,16 @@ static void at32_w1_write_block_cb(void *data, const u8 *buf, int len)
 
 	while (off < len) {
 		int chunk = min_t(int, REG_RAW_TX_MAX, len - off);
+		bool last = (off + chunk) >= len;
+		u16 ms = last ? d->w1_pullup_ms : 0;
+		u8 ctrl = MB_CTRL_NO_RESET;
 
-		if (at32_w1_raw(d, MB_CTRL_NO_RESET, buf + off, (u8)chunk,
-				NULL, 0, 0, 1000, NULL))
+		if (ms) {
+			ctrl |= MB_CTRL_STRONG;
+			d->w1_pullup_ms = 0;
+		}
+		if (at32_w1_raw(d, ctrl, buf + off, (u8)chunk, NULL, 0, ms,
+				ms ? (unsigned int)ms + 2000u : 1000u, NULL))
 			return;
 		off += chunk;
 	}
