@@ -20,10 +20,19 @@
 #include <linux/kref.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/property.h>
+#include <linux/idr.h>
+#include <linux/xarray.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/uaccess.h>
+#include <linux/kconfig.h>
+#if IS_ENABLED(CONFIG_W1)
+#include <linux/w1.h>
+#endif
 
 #include "at32f421_regs.h"
 #include "at32f421_ioctl.h"
@@ -34,6 +43,11 @@
 #define AT32_I2C_RETRIES        3
 #define AT32_MAP_CACHE_MS_DEF   100
 #define FAULT_UNLOCK_KEY        0xA5u
+#define AT32_LEGACY_CAPS        (AT32_CAP_RAW_MAILBOX | AT32_CAP_STRONG_PULLUP | \
+				 AT32_CAP_PARASITE | AT32_CAP_SCRATCHPAD_BANK | \
+				 AT32_CAP_RTC | AT32_CAP_EEPROM_WRITE | \
+				 AT32_CAP_PIO | AT32_CAP_SEARCH | AT32_CAP_TOUCH | \
+				 AT32_CAP_400K | AT32_CAP_FAULT_INJECT)
 
 struct at32f421 {
 	struct kref ref;
@@ -47,6 +61,19 @@ struct at32f421 {
 	 * one transfer; that mode corrupts the last bits at high speed, so the
 	 * driver uses two ordinary transfers and must keep them atomic here. */
 	struct mutex io_lock;
+	bool split_xfer;
+	bool mailbox_created;
+	unsigned int post_stop_us;
+	int raw_id;
+	struct at32_info info;
+	bool info_valid;
+	u32 caps;
+	u8 dev_max;
+	bool w1_mode;
+	u16 w1_pullup_ms;
+#if IS_ENABLED(CONFIG_W1)
+	struct w1_bus_master w1_bus;
+#endif
 	struct bin_attribute raw_attr;
 	struct bin_attribute mailbox_attr;
 	struct miscdevice misc;
@@ -73,10 +100,25 @@ module_param(settle_us, uint, 0644);
 MODULE_PARM_DESC(settle_us,
 		 "delay between the register pointer write and the read, us");
 
+static int split_xfer = -1;
+module_param(split_xfer, int, 0644);
+MODULE_PARM_DESC(split_xfer,
+		 "use separate write/read transfers: -1 auto, 0 combined, 1 split");
+
 static unsigned int scratch_cache_ms = 1000;
 module_param(scratch_cache_ms, uint, 0644);
 MODULE_PARM_DESC(scratch_cache_ms,
 		 "scratchpad bank cache lifetime in milliseconds (0 = always read)");
+
+static bool at32_has_cap(struct at32f421 *d, u32 cap)
+{
+	return (d->caps & cap) == cap;
+}
+
+static bool w1_master;
+module_param(w1_master, bool, 0444);
+MODULE_PARM_DESC(w1_master,
+		 "register a mainline w1 bus master and pause the snapshot manager");
 
 static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 {
@@ -88,19 +130,44 @@ static int at32_i2c_read(struct at32f421 *d, u8 reg, u8 *buf, int len)
 		return 0;
 
 	mutex_lock(&d->io_lock);
-	ret = i2c_master_send(d->client, &reg, 1);
-	if (ret == 1) {
-		/* Give the bridge a moment to finish the STOP handling before
-		 * the new START; this removes the rare BUSERR seen when many
-		 * readers run at 400 kHz. */
-		usleep_range(settle_us, settle_us + 5);
-		ret = i2c_master_recv(d->client, buf, len);
+	if (d->split_xfer) {
+		ret = i2c_master_send(d->client, &reg, 1);
+		if (ret == 1) {
+			/* Some controllers (the RK3x I2C block at 400 kHz) corrupt
+			 * the tail of a combined write/read, so use two transfers
+			 * and leave the bridge time to finish STOP handling. */
+			if (d->post_stop_us)
+				usleep_range(d->post_stop_us,
+					     d->post_stop_us + 5);
+			ret = i2c_master_recv(d->client, buf, len);
+		}
+		if (ret >= 0 && ret != len)
+			ret = -EIO;
+	} else {
+		struct i2c_msg msgs[2] = {
+			{
+				.addr = d->client->addr,
+				.flags = 0,
+				.len = 1,
+				.buf = &reg,
+			},
+			{
+				.addr = d->client->addr,
+				.flags = I2C_M_RD,
+				.len = len,
+				.buf = buf,
+			},
+		};
+
+		ret = i2c_transfer(d->client->adapter, msgs, 2);
+		if (ret == 2)
+			ret = 0;
+		else if (ret >= 0)
+			ret = -EIO;
 	}
 	mutex_unlock(&d->io_lock);
 
-	if (ret < 0)
-		return ret;
-	return (ret == len) ? 0 : -EIO;
+	return ret;
 }
 
 static int at32_i2c_write(struct at32f421 *d, u8 reg, const u8 *buf, int len)
@@ -216,6 +283,8 @@ static int at32_read_scratch_locked(struct at32f421 *d)
 	u8 buf[AT32_SCRATCH_BANK_TOTAL];
 	int ret = 0, attempt, off;
 
+	if (!at32_has_cap(d, AT32_CAP_SCRATCHPAD_BANK))
+		return -EOPNOTSUPP;
 	if (d->scratch_valid_cache && scratch_cache_ms &&
 	    time_before(jiffies,
 			d->scratch_ts + msecs_to_jiffies(scratch_cache_ms)))
@@ -289,6 +358,8 @@ static int at32_raw_run(struct at32f421 *d, u8 ctrl, const u8 *tx,
 	unsigned long deadline;
 	int ret;
 
+	if (!at32_has_cap(d, AT32_CAP_RAW_MAILBOX))
+		return -EOPNOTSUPP;
 	if (!at32_raw_len_ok(tx_len, rx_len))
 		return -EINVAL;
 
@@ -314,7 +385,10 @@ static int at32_raw_run(struct at32f421 *d, u8 ctrl, const u8 *tx,
 
 	deadline = jiffies + msecs_to_jiffies(timeout_ms);
 	for (;;) {
-		msleep(20);
+		if (d->w1_mode)
+			usleep_range(1000, 2000);
+		else
+			msleep(20);
 
 		if (mutex_lock_interruptible(&d->lock))
 			return -ERESTARTSYS;
@@ -360,6 +434,8 @@ static int at32_eeprom_write(struct at32f421 *d,
 	u8 cmd = CMD_EEPROM_WRITE;
 	int ret;
 
+	if (!at32_has_cap(d, AT32_CAP_EEPROM_WRITE))
+		return -EOPNOTSUPP;
 	memcpy(tx, req->data, 8);
 	tx[8] = req->block;
 
@@ -481,6 +557,8 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 	case AT32_IOC_DS2413_READ: {
 		u8 tx[2] = { 0xCCu, 0xF5u };
 
+		if (!at32_has_cap(d, AT32_CAP_PIO))
+			return -EOPNOTSUPP;
 		ret = at32_raw_run(d, MB_CTRL_START, tx, 2, &val, 1, 0, 5000,
 				   NULL, NULL);
 		if (ret)
@@ -492,6 +570,8 @@ static long at32_ioctl_do(struct at32f421 *d, unsigned int cmd,
 		u8 ack = 0;
 		u8 data;
 
+		if (!at32_has_cap(d, AT32_CAP_PIO))
+			return -EOPNOTSUPP;
 		if (copy_from_user(&val, (void __user *)arg, 1))
 			return -EFAULT;
 		data = at32_ds2413_data(val);
@@ -517,14 +597,17 @@ static void at32_free(struct kref *ref)
 	kfree(d);
 }
 
-/* Single bridge instance.  misc_open() calls ->open() before it stores the
- * miscdevice in file->private_data, so ->open() uses this global. */
-static struct at32f421 *g_at32;
+/* misc_open() calls ->open() before it stores the miscdevice in
+ * file->private_data, and newer kernels no longer embed a cdev in
+ * struct miscdevice.  Map the allocated minor to the instance so several
+ * bridges can coexist without a single global pointer. */
+static DEFINE_XARRAY(at32_raw_xa);
 
 static int at32_open(struct inode *inode, struct file *file)
 {
-	struct at32f421 *d = READ_ONCE(g_at32);
+	struct at32f421 *d;
 
+	d = xa_load(&at32_raw_xa, iminor(inode));
 	if (!d || READ_ONCE(d->dead))
 		return -ENODEV;
 	kref_get(&d->ref);
@@ -705,6 +788,8 @@ static ssize_t pio_show(struct device *dev, struct device_attribute *attr,
 	u8 info[3] = { 0 };
 	int ret = -EIO;
 
+	if (!at32_has_cap(d, AT32_CAP_PIO))
+		return -EOPNOTSUPP;
 	/* The marker is written once per publish and then stays put, so a
 	 * single corrupt byte on the bus should not turn into a permanent
 	 * "invalid".  Retry a few times before believing it. */
@@ -762,6 +847,8 @@ static ssize_t speed_store(struct device *dev, struct device_attribute *attr,
 		return ret;
 	if (value != 100 && value != 400)
 		return -EINVAL;
+	if (value == 400 && !at32_has_cap(d, AT32_CAP_400K))
+		return -EOPNOTSUPP;
 	speed = (value == 400) ? 1u : 0u;
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
@@ -781,6 +868,8 @@ static ssize_t rtc_show(struct device *dev, struct device_attribute *attr,
 	u32 value;
 	int ret;
 
+	if (!at32_has_cap(d, AT32_CAP_RTC))
+		return -EOPNOTSUPP;
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
 	ret = at32_read_retry(d, REG_RTC_UNIX, raw, sizeof(raw));
@@ -803,6 +892,8 @@ static ssize_t rtc_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtou32(buf, 0, &value);
 	if (ret)
 		return ret;
+	if (!at32_has_cap(d, AT32_CAP_RTC))
+		return -EOPNOTSUPP;
 	raw[0] = (u8)(value & 0xFFu);
 	raw[1] = (u8)((value >> 8) & 0xFFu);
 	raw[2] = (u8)((value >> 16) & 0xFFu);
@@ -859,6 +950,89 @@ static ssize_t selected_store(struct device *dev,
 static DEVICE_ATTR_RW(selected);
 
 
+static ssize_t mode_show(struct device *dev, struct device_attribute *attr,
+			 char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s\n", d->w1_mode ? "w1" : "snapshot");
+}
+static DEVICE_ATTR_RO(mode);
+
+static ssize_t bridge_id_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n",
+			  d->info_valid ? d->info.bridge_id :
+					  AT32_BRIDGE_ID_AT32F421);
+}
+static DEVICE_ATTR_RO(bridge_id);
+
+static ssize_t fw_version_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	if (!d->info_valid)
+		return sysfs_emit(buf, "0.0.0\n");
+	return sysfs_emit(buf, "%u.%u.%u\n", d->info.fw_major,
+			  d->info.fw_minor, d->info.fw_patch);
+}
+static DEVICE_ATTR_RO(fw_version);
+
+static ssize_t caps_show(struct device *dev, struct device_attribute *attr,
+			 char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "0x%08x\n", d->caps);
+}
+static DEVICE_ATTR_RO(caps);
+
+static ssize_t dev_max_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", d->dev_max);
+}
+static DEVICE_ATTR_RO(dev_max);
+
+static umode_t at32_attr_is_visible(struct kobject *kobj,
+				    struct attribute *attr, int n)
+{
+	struct device *dev = kobj_to_dev(kobj);
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	if (!d)
+		return attr->mode;
+	if (!strcmp(attr->name, "scratchpads") &&
+	    !at32_has_cap(d, AT32_CAP_SCRATCHPAD_BANK))
+		return 0;
+	if (!strcmp(attr->name, "pio") && !at32_has_cap(d, AT32_CAP_PIO))
+		return 0;
+	if (!strcmp(attr->name, "fault") &&
+	    !at32_has_cap(d, AT32_CAP_FAULT_INJECT))
+		return 0;
+	if (!strcmp(attr->name, "rtc") && !at32_has_cap(d, AT32_CAP_RTC))
+		return 0;
+	if (!strcmp(attr->name, "mailbox") &&
+	    !at32_has_cap(d, AT32_CAP_RAW_MAILBOX))
+		return 0;
+	return attr->mode;
+}
+
+static ssize_t raw_dev_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct at32f421 *d = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s\n", d->misc.name ? d->misc.name : "");
+}
+static DEVICE_ATTR_RO(raw_dev);
+
 static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
@@ -866,6 +1040,8 @@ static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
 	u8 cmd = CMD_RESCAN;
 	int ret;
 
+	if (!at32_has_cap(d, AT32_CAP_SEARCH))
+		return -EOPNOTSUPP;
 	if (mutex_lock_interruptible(&d->lock))
 		return -ERESTARTSYS;
 	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
@@ -930,6 +1106,8 @@ static ssize_t fault_store(struct device *dev, struct device_attribute *attr,
 		return ret;
 	if (value < 1 || value > 10)
 		return -EINVAL;
+	if (!at32_has_cap(d, AT32_CAP_FAULT_INJECT))
+		return -EOPNOTSUPP;
 	code = (u8)value;
 
 	if (mutex_lock_interruptible(&d->lock))
@@ -1123,6 +1301,11 @@ static const struct hwmon_chip_info at32_hwmon_chip = {
 
 static struct attribute *at32_attrs[] = {
 	&dev_attr_version.attr,
+	&dev_attr_mode.attr,
+	&dev_attr_bridge_id.attr,
+	&dev_attr_fw_version.attr,
+	&dev_attr_caps.attr,
+	&dev_attr_dev_max.attr,
 	&dev_attr_devices.attr,
 	&dev_attr_temps.attr,
 	&dev_attr_scratchpads.attr,
@@ -1131,17 +1314,236 @@ static struct attribute *at32_attrs[] = {
 	&dev_attr_speed.attr,
 	&dev_attr_rtc.attr,
 	&dev_attr_selected.attr,
+	&dev_attr_raw_dev.attr,
 	&dev_attr_rescan.attr,
 	&dev_attr_reset.attr,
 	&dev_attr_clear.attr,
 	&dev_attr_fault.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(at32);
+static const struct attribute_group at32_group = {
+	.attrs = at32_attrs,
+	.is_visible = at32_attr_is_visible,
+};
+static const struct attribute_group *at32_groups[] = {
+	&at32_group,
+	NULL,
+};
 
 /* ------------------------------------------------------------------ */
 /* probe / remove                                                      */
 /* ------------------------------------------------------------------ */
+
+static DEFINE_IDA(at32_ida);
+
+static bool at32_adapter_needs_split(struct i2c_client *client)
+{
+	struct device_node *np;
+
+	if (split_xfer >= 0)
+		return split_xfer != 0;
+	np = client->adapter->dev.of_node;
+	if (np && of_device_is_compatible(np, "rockchip,rk3x-i2c"))
+		return true;
+	return false;
+}
+
+static int at32_wait_paused(struct at32f421 *d, bool paused)
+{
+	unsigned long deadline = jiffies + msecs_to_jiffies(5000);
+	u8 mgr;
+
+	for (;;) {
+		int ret;
+
+		if (mutex_lock_interruptible(&d->lock))
+			return -ERESTARTSYS;
+		ret = at32_read_retry(d, REG_MGR, &mgr, 1);
+		mutex_unlock(&d->lock);
+		if (ret)
+			return ret;
+		if (!!(mgr & 0x80u) == paused)
+			return 0;
+		if (time_after(jiffies, deadline))
+			return -ETIMEDOUT;
+		msleep(20);
+	}
+}
+
+static int at32_set_paused(struct at32f421 *d, bool paused)
+{
+	u8 cmd = paused ? CMD_PAUSE : CMD_RESUME;
+	int ret;
+
+	if (mutex_lock_interruptible(&d->lock))
+		return -ERESTARTSYS;
+	ret = at32_write_retry(d, REG_CMD, &cmd, 1);
+	mutex_unlock(&d->lock);
+	if (ret)
+		return ret;
+	return at32_wait_paused(d, paused);
+}
+
+#if IS_ENABLED(CONFIG_W1)
+static int at32_w1_raw(struct at32f421 *d, u8 ctrl, const u8 *tx, u8 tx_len,
+		       u8 *rx, u8 rx_len, u16 pullup_ms,
+		       unsigned int timeout_ms, u8 *flags_out)
+{
+	u8 flags = 0;
+	u8 status = OW_BUS_ERROR;
+	int ret;
+
+	ret = at32_raw_run(d, ctrl, tx, tx_len, rx, rx_len, pullup_ms,
+			   timeout_ms, &flags, &status);
+	if (flags_out)
+		*flags_out = flags;
+	if (ret)
+		return ret;
+	return (flags & MB_FLAG_ERROR) ? -EIO : 0;
+}
+
+static u8 at32_w1_touch_bit_cb(void *data, u8 bit)
+{
+	struct at32f421 *d = data;
+	u8 tx = bit ? 1u : 0u;
+	u8 rx = 1u;
+
+	if (at32_w1_raw(d, MB_CTRL_TOUCH, &tx, 1, &rx, 1, 0, 1000,
+			NULL))
+		return 1u;
+	return rx & 1u;
+}
+
+static u8 at32_w1_read_bit_cb(void *data)
+{
+	return at32_w1_touch_bit_cb(data, 1u);
+}
+
+static void at32_w1_write_bit_cb(void *data, u8 bit)
+{
+	(void)at32_w1_touch_bit_cb(data, bit ? 1u : 0u);
+}
+
+static u8 at32_w1_reset_bus_cb(void *data)
+{
+	struct at32f421 *d = data;
+	u8 flags = 0;
+
+	if (at32_w1_raw(d, MB_CTRL_RESET_ONLY, NULL, 0, NULL, 0, 0, 1000,
+			&flags))
+		return 1u;
+	return (flags & MB_FLAG_PRESENCE) ? 0u : 1u;
+}
+
+static u8 at32_w1_read_byte_cb(void *data)
+{
+	struct at32f421 *d = data;
+	u8 val = 0xFFu;
+
+	(void)at32_w1_raw(d, MB_CTRL_NO_RESET, NULL, 0, &val, 1, 0, 1000,
+			  NULL);
+	return val;
+}
+
+static void at32_w1_write_byte_cb(void *data, u8 byte)
+{
+	struct at32f421 *d = data;
+
+	(void)at32_w1_raw(d, MB_CTRL_NO_RESET, &byte, 1, NULL, 0, 0, 1000,
+			  NULL);
+}
+
+static u8 at32_w1_read_block_cb(void *data, u8 *buf, int len)
+{
+	struct at32f421 *d = data;
+
+	if (len <= 0)
+		return 0;
+	if (len > REG_RAW_RX_MAX)
+		len = REG_RAW_RX_MAX;
+	if (at32_w1_raw(d, MB_CTRL_NO_RESET, NULL, 0, buf, (u8)len, 0, 1000,
+			NULL))
+		return 0;
+	return (u8)len;
+}
+
+static void at32_w1_write_block_cb(void *data, const u8 *buf, int len)
+{
+	struct at32f421 *d = data;
+	int off = 0;
+
+	while (off < len) {
+		int chunk = min_t(int, REG_RAW_TX_MAX, len - off);
+
+		if (at32_w1_raw(d, MB_CTRL_NO_RESET, buf + off, (u8)chunk,
+				NULL, 0, 0, 1000, NULL))
+			return;
+		off += chunk;
+	}
+}
+
+static u8 at32_w1_triplet_cb(void *data, u8 bdir)
+{
+	u8 id = at32_w1_touch_bit_cb(data, 1u);
+	u8 comp = at32_w1_touch_bit_cb(data, 1u);
+	u8 ret;
+
+	if (id && comp)
+		return 0x03u;
+	if (!id && !comp) {
+		ret = bdir ? 0x04u : 0x00u;
+	} else {
+		bdir = id;
+		ret = id ? 0x05u : 0x02u;
+	}
+	(void)at32_w1_touch_bit_cb(data, bdir);
+	return ret;
+}
+
+static u8 at32_w1_set_pullup_cb(void *data, int delay)
+{
+	struct at32f421 *d = data;
+	u16 ms;
+
+	if (delay > 0) {
+		ms = (u16)min_t(int, delay, AT32_PULLUP_MAX_MS);
+		d->w1_pullup_ms = ms;
+		return 0;
+	}
+	if (!d->w1_pullup_ms)
+		return 0;
+	ms = d->w1_pullup_ms;
+	d->w1_pullup_ms = 0;
+	if (at32_w1_raw(d, MB_CTRL_PULLUP_ONLY | MB_CTRL_STRONG,
+			NULL, 0, NULL, 0, ms, (unsigned int)ms + 2000u, NULL))
+		return 0xFFu;
+	return 0;
+}
+#endif /* CONFIG_W1 */
+
+static bool at32_read_info(struct at32f421 *d)
+{
+	u8 page[REG_INFO_SIZE];
+	u8 bank = AT32_BANK_INFO;
+	struct at32_info info;
+	int ret;
+
+	mutex_lock(&d->lock);
+	ret = at32_write_retry(d, REG_BANK, &bank, 1);
+	if (!ret)
+		ret = at32_read_retry(d, 0, page, sizeof(page));
+	bank = AT32_BANK_MAP;
+	(void)at32_write_retry(d, REG_BANK, &bank, 1);
+	mutex_unlock(&d->lock);
+	if (ret || !at32_info_parse(page, &info))
+		return false;
+	d->info = info;
+	d->info_valid = true;
+	d->caps = info.caps;
+	d->dev_max = info.max_devices ? min_t(u8, info.max_devices, AT32_DEV_MAX) :
+				    AT32_DEV_MAX;
+	return true;
+}
 
 static void at32_rtc_sync(struct at32f421 *d)
 {
@@ -1153,6 +1555,8 @@ static void at32_rtc_sync(struct at32f421 *d)
 	u8 raw[4];
 	s32 diff;
 
+	if (!at32_has_cap(d, AT32_CAP_RTC))
+		return;
 	/* A cold bridge has no RTC battery; keep a battery-backed value if it
 	 * is already close to the host clock. */
 	if (now < 1600000000u)
@@ -1192,6 +1596,15 @@ static int at32_probe(struct i2c_client *client)
 	mutex_init(&d->io_lock);
 	i2c_set_clientdata(client, d);
 
+	d->split_xfer = device_property_read_bool(&client->dev,
+						 "a5021,split-transfers") ||
+			at32_adapter_needs_split(client);
+	if (split_xfer > 0)
+		d->split_xfer = true;
+	d->post_stop_us = settle_us;
+	(void)device_property_read_u32(&client->dev, "a5021,post-stop-us",
+				       &d->post_stop_us);
+
 	ret = at32_read_retry(d, 0, hdr, sizeof(hdr));
 	if (ret) {
 		dev_err(&client->dev, "bridge header read failed: %d\n", ret);
@@ -1209,7 +1622,35 @@ static int at32_probe(struct i2c_client *client)
 		dev_err(&client->dev, "bridge map read failed: %d\n", ret);
 		goto err_free;
 	}
-	at32_rtc_sync(d);
+	d->caps = AT32_LEGACY_CAPS;
+	d->dev_max = AT32_DEV_MAX;
+	if (!at32_read_info(d))
+		dev_info(&client->dev,
+			 "no bridge info page; using map v%u legacy defaults\n",
+			 d->map[REG_VERSION]);
+	d->w1_mode = w1_master ||
+		     device_property_read_bool(&client->dev, "a5021,w1-master");
+	if (d->w1_mode) {
+		if (!at32_has_cap(d, AT32_CAP_W1_MASTER)) {
+			dev_warn(&client->dev,
+				 "w1 master requested but bridge lacks the capability; staying in snapshot mode\n");
+			d->w1_mode = false;
+		} else if (!IS_ENABLED(CONFIG_W1)) {
+			dev_warn(&client->dev,
+				 "w1 master requested but kernel has no CONFIG_W1; staying in snapshot mode\n");
+			d->w1_mode = false;
+		} else {
+			ret = at32_set_paused(d, true);
+			if (ret) {
+				dev_err(&client->dev,
+					"failed to pause bridge manager: %d\n",
+					ret);
+				goto err_free;
+			}
+		}
+	}
+	if (!d->w1_mode)
+		at32_rtc_sync(d);
 
 	sysfs_bin_attr_init(&d->raw_attr);
 	d->raw_attr.attr.name = "raw";
@@ -1222,15 +1663,20 @@ static int at32_probe(struct i2c_client *client)
 		goto err_free;
 	}
 
-	sysfs_bin_attr_init(&d->mailbox_attr);
-	d->mailbox_attr.attr.name = "mailbox";
-	d->mailbox_attr.attr.mode = 0444;
-	d->mailbox_attr.size = REG_RAW_MB_SIZE;
-	d->mailbox_attr.read = at32_mailbox_read;
-	ret = sysfs_create_bin_file(&client->dev.kobj, &d->mailbox_attr);
-	if (ret) {
-		dev_err(&client->dev, "sysfs mailbox attr failed: %d\n", ret);
-		goto err_remove_bin;
+	if (at32_has_cap(d, AT32_CAP_RAW_MAILBOX)) {
+		sysfs_bin_attr_init(&d->mailbox_attr);
+		d->mailbox_attr.attr.name = "mailbox";
+		d->mailbox_attr.attr.mode = 0444;
+		d->mailbox_attr.size = REG_RAW_MB_SIZE;
+		d->mailbox_attr.read = at32_mailbox_read;
+		ret = sysfs_create_bin_file(&client->dev.kobj,
+					    &d->mailbox_attr);
+		if (ret) {
+			dev_err(&client->dev, "sysfs mailbox attr failed: %d\n",
+				ret);
+			goto err_remove_bin;
+		}
+		d->mailbox_created = true;
 	}
 
 	ret = sysfs_create_groups(&client->dev.kobj, at32_groups);
@@ -1239,14 +1685,40 @@ static int at32_probe(struct i2c_client *client)
 		goto err_remove_mailbox;
 	}
 
+	d->raw_id = ida_alloc(&at32_ida, GFP_KERNEL);
+	if (d->raw_id < 0) {
+		ret = d->raw_id;
+		dev_err(&client->dev, "no raw device id: %d\n", ret);
+		goto err_remove_group;
+	}
 	d->misc.minor = MISC_DYNAMIC_MINOR;
-	d->misc.name = "at32f421_raw";
+	d->misc.name = devm_kasprintf(&client->dev, GFP_KERNEL,
+				      "at32f421_raw%d", d->raw_id);
+	if (!d->misc.name) {
+		ret = -ENOMEM;
+		ida_free(&at32_ida, d->raw_id);
+		goto err_remove_group;
+	}
 	d->misc.fops = &at32_fops;
 	d->misc.parent = &client->dev;
 	ret = misc_register(&d->misc);
 	if (ret) {
 		dev_err(&client->dev, "misc register failed: %d\n", ret);
+		ida_free(&at32_ida, d->raw_id);
 		goto err_remove_group;
+	}
+	{
+		void *old = xa_store(&at32_raw_xa, d->misc.minor, d,
+				     GFP_KERNEL);
+
+		if (xa_is_err(old)) {
+			ret = xa_err(old);
+			dev_err(&client->dev, "raw device map failed: %d\n",
+				ret);
+			misc_deregister(&d->misc);
+			ida_free(&at32_ida, d->raw_id);
+			goto err_remove_group;
+		}
 	}
 
 #if IS_ENABLED(CONFIG_HWMON)
@@ -1256,23 +1728,68 @@ static int at32_probe(struct i2c_client *client)
 		ret = PTR_ERR(d->hwmon);
 		d->hwmon = NULL;
 		dev_err(&client->dev, "hwmon register failed: %d\n", ret);
+		xa_erase(&at32_raw_xa, d->misc.minor);
 		misc_deregister(&d->misc);
+		ida_free(&at32_ida, d->raw_id);
 		goto err_remove_group;
 	}
 #endif
 
-	WRITE_ONCE(g_at32, d);
-	dev_info(&client->dev, "AT32F421 bridge ready (map v%u, %u devices)\n",
-		 d->map[REG_VERSION], d->map[REG_DEVICES]);
+#if IS_ENABLED(CONFIG_W1)
+	if (d->w1_mode) {
+		d->w1_bus.data = d;
+		d->w1_bus.touch_bit = at32_w1_touch_bit_cb;
+		d->w1_bus.read_bit = at32_w1_read_bit_cb;
+		d->w1_bus.write_bit = at32_w1_write_bit_cb;
+		d->w1_bus.reset_bus = at32_w1_reset_bus_cb;
+		d->w1_bus.read_byte = at32_w1_read_byte_cb;
+		d->w1_bus.write_byte = at32_w1_write_byte_cb;
+		d->w1_bus.read_block = at32_w1_read_block_cb;
+		d->w1_bus.write_block = at32_w1_write_block_cb;
+		d->w1_bus.triplet = at32_w1_triplet_cb;
+		d->w1_bus.set_pullup = at32_w1_set_pullup_cb;
+		ret = w1_add_master_device(&d->w1_bus);
+		if (ret) {
+			dev_err(&client->dev,
+				"w1_add_master_device failed: %d\n", ret);
+			(void)at32_set_paused(d, false);
+			d->w1_mode = false;
+			goto err_remove_hwmon;
+		}
+	}
+#endif
+
+	dev_info(&client->dev,
+		 "bridge ready (id %u, fw %u.%u.%u, info %s, map v%u, caps 0x%08x, mode %s, %u devices, %s transfers)\n",
+		 d->info_valid ? d->info.bridge_id : AT32_BRIDGE_ID_AT32F421,
+		 d->info.fw_major, d->info.fw_minor, d->info.fw_patch,
+		 d->info_valid ? "v1" : "legacy", d->map[REG_VERSION],
+		 d->caps, d->w1_mode ? "w1" : "snapshot", d->map[REG_DEVICES],
+		 d->split_xfer ? "split" : "combined");
 	return 0;
 
+err_remove_hwmon:
+#if IS_ENABLED(CONFIG_HWMON)
+	if (d->hwmon) {
+		hwmon_device_unregister(d->hwmon);
+		d->hwmon = NULL;
+	}
+#endif
+	xa_erase(&at32_raw_xa, d->misc.minor);
+	misc_deregister(&d->misc);
+	ida_free(&at32_ida, d->raw_id);
 err_remove_group:
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
 err_remove_mailbox:
-	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
+	if (d->mailbox_created)
+		sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 err_remove_bin:
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
 err_free:
+	if (d->w1_mode) {
+		(void)at32_set_paused(d, false);
+		d->w1_mode = false;
+	}
 	kref_put(&d->ref, at32_free);
 	return ret;
 }
@@ -1284,16 +1801,25 @@ static void at32_remove(struct i2c_client *client)
 	if (!d)
 		return;
 	WRITE_ONCE(d->dead, true);
+#if IS_ENABLED(CONFIG_W1)
+	if (d->w1_mode) {
+		w1_remove_master_device(&d->w1_bus);
+		d->w1_mode = false;
+		(void)at32_set_paused(d, false);
+	}
+#endif
 #if IS_ENABLED(CONFIG_HWMON)
 	if (d->hwmon) {
 		hwmon_device_unregister(d->hwmon);
 		d->hwmon = NULL;
 	}
 #endif
-	WRITE_ONCE(g_at32, NULL);
+	xa_erase(&at32_raw_xa, d->misc.minor);
 	misc_deregister(&d->misc);
+	ida_free(&at32_ida, d->raw_id);
 	sysfs_remove_groups(&client->dev.kobj, at32_groups);
-	sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
+	if (d->mailbox_created)
+		sysfs_remove_bin_file(&client->dev.kobj, &d->mailbox_attr);
 	sysfs_remove_bin_file(&client->dev.kobj, &d->raw_attr);
 	i2c_set_clientdata(client, NULL);
 	/* Let ioctls that started before the device was marked dead finish
@@ -1311,6 +1837,7 @@ static const struct i2c_device_id at32_id[] = {
 MODULE_DEVICE_TABLE(i2c, at32_id);
 
 static const struct of_device_id at32_of_match[] = {
+	{ .compatible = "a5021,1wire-bridge" },
 	{ .compatible = "a5021,at32f421-1wire" },
 	{ }
 };
@@ -1329,5 +1856,5 @@ module_i2c_driver(at32_driver);
 
 MODULE_AUTHOR("a5021");
 MODULE_DESCRIPTION("AT32F421 1-Wire-to-I2C bridge sysfs driver");
-MODULE_VERSION("0.10.29");
+MODULE_VERSION("0.11.0");
 MODULE_LICENSE("GPL");

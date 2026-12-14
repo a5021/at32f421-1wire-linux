@@ -36,6 +36,9 @@ class ProtocolConstantsTests(unittest.TestCase):
         self.assertEqual(m("AT32_BANK_MAP"), 0)
         self.assertEqual(m("AT32_BANK_RAW"), 1)
         self.assertEqual(m("AT32_BANK_SCRATCH"), 2)
+        self.assertEqual(m("AT32_BANK_INFO"), 3)
+        self.assertEqual(m("REG_INFO_MAGIC_VALUE"), 0xB3)
+        self.assertEqual(m("REG_INFO_SIZE"), 18)
 
     def test_map_offsets(self):
         m = at32_ref.macro_value

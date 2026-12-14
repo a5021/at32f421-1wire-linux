@@ -95,6 +95,15 @@ def bridge_path():
 
 BRIDGE, BUS, ADDR = bridge_path()
 
+def discover_raw_dev(bridge):
+    override = os.environ.get("AT32WEB_RAW")
+    if override:
+        return override
+    name = read_text(os.path.join(bridge, "raw_dev"))
+    if name and "/" not in name:
+        return "/dev/" + name
+    return RAW_DEV
+
 # Last commanded DS2413 latch value (0..3).  Used for the switch state so a
 # lagging periodic sample cannot make the toggles flicker.
 LAST_PIO = None
@@ -107,6 +116,20 @@ _SYS_CACHE = (0.0, None)
 _SYS_LOCK = threading.Lock()
 _STREAM_SEM = threading.Semaphore(4)
 _EEPROM_PATH = None
+
+def read_bridge_info():
+    info = {}
+    for key in ("bridge_id", "fw_version", "caps", "mode", "raw_dev"):
+        val = read_text(os.path.join(BRIDGE, key))
+        if val is not None:
+            info[key] = val
+    caps = info.get("caps")
+    if caps is not None:
+        try:
+            info["caps_value"] = int(caps, 0)
+        except ValueError:
+            pass
+    return info
 
 def read_map():
     p = os.path.join(BRIDGE, "raw")
@@ -404,6 +427,7 @@ def status():
         "pins": pins,
         "temps": temps,
         "map_present": (m is not None),
+        "bridge": read_bridge_info(),
     }
 
 def status_cached():
@@ -455,6 +479,8 @@ def system_info():
             "1wirefs": svc("1wirefs.service"),
         },
         "failed_units": failed,
+        "bridge": read_bridge_info(),
+        "raw_dev": RAW_DEV,
     }
     with _SYS_LOCK:
         _SYS_CACHE = (time.time(), data)
@@ -797,13 +823,17 @@ def main():
     ap.add_argument("--bind", default=os.environ.get("AT32WEB_BIND", "0.0.0.0"))
     ap.add_argument("--bus", type=int, default=int(os.environ.get("AT32WEB_BUS", "3")))
     ap.add_argument("--addr", type=int, default=int(os.environ.get("AT32WEB_ADDR", "0x42"), 0))
+    ap.add_argument("--raw-dev", default=os.environ.get("AT32WEB_RAW"))
     args = ap.parse_args()
     os.environ["AT32WEB_BUS"] = str(args.bus)
     os.environ["AT32WEB_ADDR"] = hex(args.addr)
-    global BRIDGE, BUS, ADDR
+    if args.raw_dev:
+        os.environ["AT32WEB_RAW"] = args.raw_dev
+    global BRIDGE, BUS, ADDR, RAW_DEV
     BRIDGE = "/sys/bus/i2c/devices/%d-%04x" % (args.bus, args.addr)
     BUS = args.bus
     ADDR = args.addr
+    RAW_DEV = discover_raw_dev(BRIDGE)
 
     httpd = http.server.ThreadingHTTPServer((args.bind, args.port), Handler)
     print("at32w1web listening on %s:%d" % (args.bind, args.port), flush=True)

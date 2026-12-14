@@ -1,0 +1,2 @@
+# Keep the legacy single-bridge path for the first misc device.
+SUBSYSTEM=="misc", KERNEL=="at32f421_raw0", SYMLINK+="at32f421_raw"

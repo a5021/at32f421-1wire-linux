@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Generic 1-Wire bridge overlay template.
+ *
+ * Replace @TARGET_PATH@ with the I2C controller node path from the board
+ * DTB (for example /i2c@fe5c0000 on the ROCK 3A, or the path shown under
+ * /sys/firmware/devicetree/base for another board).  install.sh
+ * --overlay-generic substitutes it.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "@TARGET_PATH@";
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			at32f421_w1: w1-bridge@42 {
+				compatible = "a5021,1wire-bridge";
+				reg = <0x42>;
+				status = "okay";
+			};
+		};
+	};
+};

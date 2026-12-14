@@ -42,6 +42,8 @@ struct options {
 	int bus;
 	int addr;
 	char *mount;
+	char raw_dev[160];
+	bool raw_dev_given;
 	bool allow_other;
 	bool foreground;
 	bool debug;
@@ -51,6 +53,7 @@ static struct options g_opt = {
 	.bus = 3,
 	.addr = AT32_I2C_ADDR,
 	.mount = (char *)"/run/1wire",
+	.raw_dev = "/dev/at32f421_raw",
 };
 
 struct at32_map {
@@ -280,6 +283,51 @@ static bool bridge_sysfs_present(void)
 	return stat(path, &st) == 0;
 }
 
+static bool bridge_w1_mode(void)
+{
+	char path[192];
+	char text[16];
+	int fd, n;
+
+	snprintf(path, sizeof(path), "%s/%d-%04x/mode", SYSFS_I2C,
+		 g_opt.bus, g_opt.addr);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = (int)read(fd, text, sizeof(text) - 1);
+	close(fd);
+	if (n <= 0)
+		return false;
+	text[n] = '\0';
+	return strncmp(text, "w1", 2) == 0;
+}
+
+static uint32_t bridge_caps(void)
+{
+	char path[192];
+	char text[32];
+	int fd, n;
+	unsigned long value;
+
+	snprintf(path, sizeof(path), "%s/%d-%04x/caps", SYSFS_I2C,
+		 g_opt.bus, g_opt.addr);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		n = (int)read(fd, text, sizeof(text) - 1);
+		close(fd);
+		if (n > 0) {
+			text[n] = '\0';
+			value = strtoul(text, NULL, 0);
+			return (uint32_t)value;
+		}
+	}
+	return AT32_CAP_RAW_MAILBOX | AT32_CAP_STRONG_PULLUP |
+	       AT32_CAP_PARASITE | AT32_CAP_SCRATCHPAD_BANK |
+	       AT32_CAP_RTC | AT32_CAP_EEPROM_WRITE | AT32_CAP_PIO |
+	       AT32_CAP_SEARCH | AT32_CAP_TOUCH | AT32_CAP_400K |
+	       AT32_CAP_FAULT_INJECT;
+}
+
 /* ------------------------------------------------------------------ */
 /* Raw-device helpers (DS2431 / DS2413)                                */
 /* ------------------------------------------------------------------ */
@@ -288,7 +336,7 @@ static int raw_open_locked(void)
 {
 	if (g_raw_fd >= 0)
 		close(g_raw_fd);
-	g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	g_raw_fd = open(g_opt.raw_dev, O_RDWR | O_CLOEXEC);
 	return (g_raw_fd >= 0) ? 0 : -ENODEV;
 }
 
@@ -298,7 +346,7 @@ static int raw_ensure(void)
 
 	pthread_mutex_lock(&g_fd_lock);
 	if (g_raw_fd < 0)
-		g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+		g_raw_fd = open(g_opt.raw_dev, O_RDWR | O_CLOEXEC);
 	ret = (g_raw_fd >= 0) ? 0 : -ENODEV;
 	pthread_mutex_unlock(&g_fd_lock);
 	return ret;
@@ -312,7 +360,7 @@ static int raw_call(unsigned long request, void *arg)
 
 	pthread_mutex_lock(&g_fd_lock);
 	if (g_raw_fd < 0)
-		g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+		g_raw_fd = open(g_opt.raw_dev, O_RDWR | O_CLOEXEC);
 	if (g_raw_fd < 0) {
 		err = errno;
 		ret = -1;
@@ -509,9 +557,17 @@ struct resolved {
 
 static bool is_dir_device(const char *name)
 {
-	return (strncmp(name, "28-", 3) == 0 ||
-		strncmp(name, "2d-", 3) == 0 ||
-		strncmp(name, "3a-", 3) == 0);
+	size_t len = strlen(name);
+
+	if (len != 15 || name[2] != '-')
+		return false;
+	for (size_t i = 0; i < len; i++) {
+		if (i == 2)
+			continue;
+		if (!isxdigit((unsigned char)name[i]))
+			return false;
+	}
+	return true;
 }
 
 static void sysfs_device_path(char *out, size_t size, const char *id,
@@ -558,8 +614,12 @@ static int resolve(const char *path, struct resolved *r)
 			r->size = AT32_MAP_SIZE;
 		else
 			r->size = TEXT_SIZE;
-		r->writable = (!strcmp(file, "speed") || !strcmp(file, "rtc") ||
-			       !strcmp(file, "rescan") || !strcmp(file, "reset"));
+		r->writable = (!strcmp(file, "speed") ||
+			       (!strcmp(file, "rtc") &&
+				(bridge_caps() & AT32_CAP_RTC)) ||
+			       (!strcmp(file, "rescan") &&
+				(bridge_caps() & AT32_CAP_SEARCH)) ||
+			       !strcmp(file, "reset"));
 		return 0;
 	}
 
@@ -585,7 +645,8 @@ static int resolve(const char *path, struct resolved *r)
 		r->kind = NODE_FILE;
 		snprintf(r->name, sizeof(r->name), "%s", file);
 
-		if (!strcmp(file, "id") || !strcmp(file, "family")) {
+		if (!strcmp(file, "id") || !strcmp(file, "family") ||
+		    !strcmp(file, "rom")) {
 			r->size = 64;
 			return 0;
 		}
@@ -603,7 +664,8 @@ static int resolve(const char *path, struct resolved *r)
 				 * the first write after boot can take a few
 				 * seconds while the manager reaches its idle
 				 * window. */
-				r->writable = true;
+				r->writable = (bridge_caps() &
+					       AT32_CAP_EEPROM_WRITE) != 0;
 				return 0;
 			}
 		} else if (r->family == AT32_FAMILY_DS2413) {
@@ -622,7 +684,7 @@ static int resolve(const char *path, struct resolved *r)
 			if (!strcmp(file, "output")) {
 				sysfs_device_path(r->syspath, sizeof(r->syspath), id, file);
 				r->size = 64;
-				r->writable = true;
+				r->writable = (bridge_caps() & AT32_CAP_PIO) != 0;
 				return 0;
 			}
 		}
@@ -730,6 +792,8 @@ static int fallback_device_file(const char *id, uint8_t family,
 
 		if (ret)
 			return ret;
+	} else if (!strcmp(file, "rom")) {
+		snprintf(text, sizeof(text), "%s\n", id);
 	} else if (family == AT32_FAMILY_DS2431 && !strcmp(file, "eeprom")) {
 		return copy_out((const char *)&map[REG_EEPROM], 8, buf, size, off);
 	} else if (family == AT32_FAMILY_DS2413 && !strcmp(file, "state")) {
@@ -793,40 +857,50 @@ static int list_devices(fuse_fill_dir_t filler, void *buf)
 	struct dirent *de;
 	uint8_t map[AT32_MAP_SIZE];
 
-	/* Prefer the kernel w1 tree; fall back to the bridge ROM table. */
+	/* In w1-master mode the mainline w1 tree is authoritative.  In
+	 * snapshot mode the bridge ROM table is, and it lists every family,
+	 * including ones this filesystem has no specialised files for. */
+	if (bridge_w1_mode()) {
+		d = opendir(SYSFS_W1);
+		if (d) {
+			while ((de = readdir(d)) != NULL) {
+				if (is_dir_device(de->d_name))
+					filler(buf, de->d_name, NULL, 0, 0);
+			}
+			closedir(d);
+			return 0;
+		}
+	}
+	if (map_snapshot(map)) {
+		uint8_t devices = map[REG_DEVICES];
+
+		if (devices > MAX_DEVICES)
+			devices = MAX_DEVICES;
+		for (uint32_t i = 0; i < devices; i++) {
+			const uint8_t *r = &map[REG_ROMS + 8u * i];
+			char name[32];
+
+			if (r[0] == 0xFF)
+				continue;
+			snprintf(name, sizeof(name),
+				 "%02x-%02x%02x%02x%02x%02x%02x%02x",
+				 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+			filler(buf, name, NULL, 0, 0);
+		}
+		return 0;
+	}
+
 	d = opendir(SYSFS_W1);
 	if (d) {
-		bool found = false;
-
 		while ((de = readdir(d)) != NULL) {
-			if (is_dir_device(de->d_name)) {
+			if (is_dir_device(de->d_name))
 				filler(buf, de->d_name, NULL, 0, 0);
-				found = true;
-			}
 		}
 		closedir(d);
-		if (found)
-			return 0;
-	}
-
-	if (!map_snapshot(map))
-		return -EIO;
-	uint8_t devices = map[REG_DEVICES];
-
-	if (devices > MAX_DEVICES)
-		devices = MAX_DEVICES;
-	for (uint32_t i = 0; i < devices; i++) {
-		const uint8_t *r = &map[REG_ROMS + 8u * i];
-		char name[32];
-
-		if (r[0] == 0xFF)
-			continue;
-		snprintf(name, sizeof(name), "%02x-%02x%02x%02x%02x%02x%02x%02x",
-			 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
-		filler(buf, name, NULL, 0, 0);
+		return 0;
 	}
 	(void)dir;
-	return 0;
+	return -EIO;
 }
 
 static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
@@ -852,6 +926,11 @@ static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 		break;
 	case NODE_BRIDGE:
 		filler(buf, "version", NULL, 0, 0);
+		filler(buf, "mode", NULL, 0, 0);
+		filler(buf, "caps", NULL, 0, 0);
+		filler(buf, "bridge_id", NULL, 0, 0);
+		filler(buf, "fw_version", NULL, 0, 0);
+		filler(buf, "dev_max", NULL, 0, 0);
 		filler(buf, "devices", NULL, 0, 0);
 		filler(buf, "paused", NULL, 0, 0);
 		filler(buf, "health", NULL, 0, 0);
@@ -866,6 +945,7 @@ static int fs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 	case NODE_DEVICE:
 		filler(buf, "id", NULL, 0, 0);
 		filler(buf, "family", NULL, 0, 0);
+		filler(buf, "rom", NULL, 0, 0);
 		if (r.family == AT32_FAMILY_DS18B20) {
 			filler(buf, "temperature", NULL, 0, 0);
 			filler(buf, "w1_slave", NULL, 0, 0);
@@ -931,6 +1011,13 @@ static int fs_read(const char *path, char *buf, size_t size, off_t off,
 		value = !strcmp(r.name, "latches") ? latches : pins;
 		snprintf(text, sizeof(text), "%u\n", value);
 		return copy_out(text, strlen(text), buf, size, off);
+	}
+
+	if (bridge_w1_mode() && r.syspath[0]) {
+		int n = read_file_bin(r.syspath, (uint8_t *)buf, size, off);
+
+		if (n >= 0)
+			return n;
 	}
 
 	if (raw_ensure() == 0) {
@@ -1001,6 +1088,14 @@ static int fs_write(const char *path, const char *buf, size_t size, off_t off,
 		return -EISDIR;
 	if (!r.writable)
 		return -EACCES;
+
+	if (bridge_w1_mode() && r.syspath[0]) {
+		int n = write_file_bin(r.syspath, (const uint8_t *)buf, size,
+				       off);
+
+		if (n >= 0)
+			return n;
+	}
 
 	if (raw_ensure() == 0) {
 		if (r.family == AT32_FAMILY_DS2431 && !strcmp(r.name, "eeprom")) {
@@ -1101,10 +1196,35 @@ static const struct fuse_operations fs_ops = {
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+/* Resolve the per-instance misc device from the bridge's sysfs node.  Newer
+ * drivers expose raw_dev there; older ones only have the legacy name. */
+static void resolve_raw_dev(void)
+{
+	char path[192];
+	char name[128];
+	int fd, n;
+
+	snprintf(path, sizeof(path), "%s/%d-%04x/raw_dev", SYSFS_I2C,
+		 g_opt.bus, g_opt.addr);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	n = (int)read(fd, name, sizeof(name) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	name[n] = '\0';
+	while (n > 0 && (name[n - 1] == '\n' || name[n - 1] == '\r'))
+		name[--n] = '\0';
+	if (n == 0)
+		return;
+	snprintf(g_opt.raw_dev, sizeof(g_opt.raw_dev), "/dev/%s", name);
+}
+
 static void usage(const char *prog)
 {
 	fprintf(stderr,
-		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--allow-other] [--foreground] [--debug]\n",
+		"Usage: %s [--bus N] [--addr 0x42] [--mount DIR] [--raw-dev PATH] [--allow-other] [--foreground] [--debug]\n",
 		prog);
 }
 
@@ -1127,6 +1247,7 @@ int main(int argc, char **argv)
 		{ "bus", required_argument, NULL, 'b' },
 		{ "addr", required_argument, NULL, 'a' },
 		{ "mount", required_argument, NULL, 'm' },
+		{ "raw-dev", required_argument, NULL, 'r' },
 		{ "allow-other", no_argument, NULL, 'o' },
 		{ "foreground", no_argument, NULL, 'f' },
 		{ "debug", no_argument, NULL, 'd' },
@@ -1141,7 +1262,7 @@ int main(int argc, char **argv)
 
 	strncpy(mount, g_opt.mount, sizeof(mount) - 1);
 
-	while ((c = getopt_long(argc, argv, "b:a:m:ofdh", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "b:a:m:r:ofdh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'b':
 			if (!parse_int_arg(optarg, 0, 255, &g_opt.bus)) {
@@ -1158,6 +1279,12 @@ int main(int argc, char **argv)
 		case 'm':
 			strncpy(mount, optarg, sizeof(mount) - 1);
 			mount[sizeof(mount) - 1] = '\0';
+			break;
+		case 'r':
+			strncpy(g_opt.raw_dev, optarg,
+				sizeof(g_opt.raw_dev) - 1);
+			g_opt.raw_dev[sizeof(g_opt.raw_dev) - 1] = '\0';
+			g_opt.raw_dev_given = true;
 			break;
 		case 'o':
 			g_opt.allow_other = true;
@@ -1177,13 +1304,17 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (!g_opt.raw_dev_given)
+		resolve_raw_dev();
+
 	snprintf(bus, sizeof(bus), "/dev/i2c-%d", g_opt.bus);
 	g_i2c_fd = open(bus, O_RDWR | O_CLOEXEC);
 	/* A missing i2c device is not fatal: sysfs may provide everything. */
 
-	g_raw_fd = open("/dev/at32f421_raw", O_RDWR | O_CLOEXEC);
+	g_raw_fd = open(g_opt.raw_dev, O_RDWR | O_CLOEXEC);
 	if (g_raw_fd < 0)
-		fprintf(stderr, "1wirefs: /dev/at32f421_raw unavailable; EEPROM/PIO writes disabled\n");
+		fprintf(stderr, "1wirefs: %s unavailable; EEPROM/PIO writes disabled\n",
+			g_opt.raw_dev);
 
 	if (!bridge_sysfs_present())
 		fprintf(stderr, "1wirefs: kernel bridge not found, using read-only map fallback\n");

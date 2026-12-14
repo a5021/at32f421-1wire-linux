@@ -31,12 +31,15 @@
 #define REG_MAP_SIZE                256u
 #define AT32_MAP_SIZE               REG_MAP_SIZE
 
-/* A consumer compiled against AT32_MAP_VERSION accepts this map version.
- * The policy is minimum-version: newer maps may add fields, older maps are
- * rejected.  Keep this in sync with protocol/README.md. */
+/* A consumer accepts a map whose version is at least AT32_MAP_VERSION_MIN.
+ * AT32_MAP_VERSION is the version this build knows how to speak; the minimum
+ * is the oldest map still supported so a newer firmware and an older consumer
+ * can coexist.  Keep this in sync with protocol/README.md. */
+#define AT32_MAP_VERSION_MIN        0x08u
+
 static inline bool at32_map_version_compatible(uint8_t version)
 {
-    return version >= AT32_MAP_VERSION;
+    return version >= AT32_MAP_VERSION_MIN;
 }
 
 /* Main register map (bank 0). */
@@ -237,6 +240,48 @@ static inline bool at32_map_version_compatible(uint8_t version)
 #define AT32_SCRATCH_BANK_CYCLE_L   REG_SCRATCH_BANK_CYCLE_L
 #define AT32_SCRATCH_BANK_CYCLE_H   REG_SCRATCH_BANK_CYCLE_H
 #define AT32_SCRATCH_BANK_TOTAL     REG_SCRATCH_BANK_TOTAL
+
+/* Bank 3: read-only bridge identity and capabilities page.  It has its own
+ * magic/version/CRC so the main map v8 layout and CRC stay untouched.  Older
+ * firmware clamps a write of bank 3 to bank 0, so offset 0 reads as the map
+ * magic (REG_MAGIC_VALUE) instead of REG_INFO_MAGIC_VALUE. */
+#define REG_BANK_INFO               3u
+#define AT32_BANK_INFO              REG_BANK_INFO
+#define REG_INFO_MAGIC              0x00u
+#define REG_INFO_MAGIC_VALUE        0xB3u
+#define REG_INFO_VERSION            0x01u
+#define REG_INFO_VERSION_VALUE      0x01u
+#define REG_INFO_BRIDGE_ID          0x02u
+#define REG_INFO_FW_MAJOR           0x04u
+#define REG_INFO_FW_MINOR           0x05u
+#define REG_INFO_FW_PATCH           0x06u
+#define REG_INFO_CAPS               0x08u   /* 32-bit LE, 0x08..0x0B */
+#define REG_INFO_DEV_MAX            0x0Cu
+#define REG_INFO_RAW_TX_MAX         0x0Du
+#define REG_INFO_RAW_RX_MAX         0x0Eu
+#define REG_INFO_MAP_VERSION        0x0Fu
+#define REG_INFO_CRC_L              0x10u
+#define REG_INFO_CRC_H              0x11u
+#define REG_INFO_CRC_OFFSET         REG_INFO_CRC_L
+#define REG_INFO_SIZE               0x12u
+
+/* Bridge identifiers reported in REG_INFO_BRIDGE_ID. */
+#define AT32_BRIDGE_ID_UNKNOWN      0u
+#define AT32_BRIDGE_ID_AT32F421     1u
+
+/* Capability bits reported in REG_INFO_CAPS. */
+#define AT32_CAP_RAW_MAILBOX        0x00000001u
+#define AT32_CAP_STRONG_PULLUP      0x00000002u
+#define AT32_CAP_PARASITE           0x00000004u
+#define AT32_CAP_SCRATCHPAD_BANK    0x00000008u
+#define AT32_CAP_RTC                0x00000010u
+#define AT32_CAP_EEPROM_WRITE       0x00000020u
+#define AT32_CAP_PIO                0x00000040u
+#define AT32_CAP_SEARCH             0x00000080u
+#define AT32_CAP_TOUCH              0x00000100u
+#define AT32_CAP_400K               0x00000200u
+#define AT32_CAP_W1_MASTER          0x00000400u
+#define AT32_CAP_FAULT_INJECT       0x00000800u
 
 /* 1-Wire family codes published in the ROM table (REG_ROMS). */
 #define OW_FAMILY_DS18B20           0x28u

@@ -1,0 +1,13 @@
+[Unit]
+Description=Load and instantiate the 1-Wire bridge %i
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/modprobe at32f421_w1
+# Instance is bus-addr in sysfs notation, e.g. 3-0042.
+ExecStart=/bin/sh -c 'inst=%i; bus=$${inst%%-*}; addr=0x$${inst#*-}; test -e /sys/bus/i2c/devices/$$inst || echo at32f421_w1 $$addr > /sys/bus/i2c/devices/i2c-$$bus/new_device'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

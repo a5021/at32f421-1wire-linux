@@ -6,6 +6,11 @@
 /run/1wire/
   bridge/
     version        bridge register-map version (text)
+    mode           "snapshot" or "w1" (text)
+    caps           capability bitmap from the bank-3 info page (hex)
+    bridge_id      numeric bridge id
+    fw_version     firmware major.minor.patch
+    dev_max        device slots
     devices        "devices=N ds18b20=M" (text)
     health         "health=0xNN err_bus=N" (text)
     speed          slave timing, 100 or 400 (read/write)
@@ -15,9 +20,10 @@
     rescan         write anything to request a new ROM search
     reset          write anything to reset the bridge (recovery)
   devices/
-    28-<rom>/
+    <family>-<rom>/   any 1-Wire family found by the bridge
       id           device id (text)
       family       "28" (text)
+      rom          same id as text (read-only, every family)
       temperature  milli-degrees Celsius (text)
       w1_slave     scratchpad lines matching the w1_therm layout
     2d-<rom>/
@@ -41,7 +47,12 @@ ordinal; the ROM order follows the bridge's device ordinal.
 
 - If `at32f421_w1` is bound, `1wirefs` reads the map through the driver's
   `/sys/bus/i2c/devices/<bus>-0042/raw` attribute.  This avoids contending
-  with the kernel I2C client for address `0x42`.
+  with the kernel I2C client for address `0x42`.  The misc char device is
+  discovered from the bridge's `raw_dev` attribute (or `--raw-dev`).
+- In w1-master mode (`mode` = `w1`) the mainline `/sys/bus/w1/devices`
+  tree is authoritative and its files are preferred over the raw ioctl.
+- Unknown ROM families still appear under `devices/` with `id`, `family`
+  and `rom`; only DS18B20, DS2431 and DS2413 have extra files.
 - Otherwise `1wirefs` reads the map directly from `/dev/i2c-N`.
 - The map CRC is validated before every use; a corrupt snapshot is retried.
 - The DS2431 is read in four 32-byte windows through `/dev/at32f421_raw` and
@@ -80,6 +91,12 @@ echo 400 > /run/1wire/bridge/speed
 | Attribute | Access | Meaning |
 |---|---|---|
 | `version` | ro | bridge register-map version |
+| `mode` | ro | `snapshot` or `w1` |
+| `bridge_id` | ro | numeric bridge id from the bank-3 info page |
+| `fw_version` | ro | firmware `major.minor.patch` (`0.0.0` for legacy firmware) |
+| `caps` | ro | capability bitmap (`0x...`); gated attributes disappear when unsupported |
+| `dev_max` | ro | device slots reported by the bridge |
+| `raw_dev` | ro | misc device name for this bridge (`at32f421_raw0`, ...) |
 | `devices` | ro | `devices=N ds18b20=M` |
 | `temps` | ro | up to 16 temperature lines (`tempN=milli°C` / `invalid`) |
 | `scratchpads` | ro | per-sensor TH/TL/config/resolution/CRC from bank 2 |

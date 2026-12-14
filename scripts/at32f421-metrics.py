@@ -8,7 +8,11 @@ import sys
 import time
 
 OUT = "/var/lib/prometheus/node-exporter/at32f421.prom"
-SYSFS = "/sys/bus/i2c/devices/3-0042/scratchpads"
+BUS = int(os.environ.get("AT32_BUS", "3"))
+ADDR = int(os.environ.get("AT32_ADDR", "0x42"), 0)
+SYSFS = os.environ.get(
+    "AT32_SCRATCHPADS",
+    "/sys/bus/i2c/devices/%d-%04x/scratchpads" % (BUS, ADDR))
 HWMON_GLOB = "/sys/class/hwmon/hwmon*"
 
 

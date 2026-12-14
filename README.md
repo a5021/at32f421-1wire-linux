@@ -23,7 +23,7 @@ The shared protocol contract, version policy and change checklist live in
 | `1wirefs` | FUSE3 filesystem at `/run/1wire`, with one directory per 1-Wire device. |
 | `web/` | Zero-dependency bench console with Sensors, DS18B20, mailbox, EEPROM and raw views. |
 | `protocol/` | Shared register map, decode helpers, vectors and ioctl definitions. |
-| `overlays/` | Device-tree overlay for the ROCK 3A. |
+| `overlays/` | Board overlay examples and a generic `@TARGET_PATH@` template. |
 | `systemd/` | Ready-to-use service units. |
 | `tests/hil/` | Armbian hardware-in-the-loop tests. |
 
@@ -68,11 +68,15 @@ There are two paths into the bridge:
 - Linux kernel headers matching the running kernel:
   `linux-headers-$(uname -r)`.
 - `libfuse3-dev` and `pkg-config` for `1wirefs`.
-- The bridge on an enabled I2C bus. On the ROCK 3A it is on **I2C3**
+- The bridge on any enabled I2C bus. On the ROCK 3A it is on **I2C3**
   (header pins 3/5), enabled with the `rockchip-rk3566-i2c3-m0` overlay.
-- 100 kHz is the controller default. 400 kHz mode uses the production
-  overlay `overlays/at32f421-w1-400k.dts`; it requests 440 kHz nominal so the
-  measured SCL is 400.0 kHz (the same calibration the RP2040 tester used).
+  The driver binds through `a5021,1wire-bridge` (fallback
+  `a5021,at32f421-1wire`) or the `at32f421_w1` i2c id; no overlay is needed
+  when the bus is already enabled.
+- 100 kHz is the controller default. 400 kHz mode uses a board overlay such
+  as `overlays/at32f421-w1-400k.dts`; on the ROCK 3A it requests 440 kHz
+  nominal so the measured SCL is 400.0 kHz.
+- Optional mainline w1 support needs `CONFIG_W1` in the kernel.
 
 ## Install
 
@@ -85,13 +89,18 @@ sudo ./scripts/install.sh
 sudo systemctl start at32f421-w1.service 1wirefs.service
 ```
 
-`install.sh` builds the module and `1wirefs`, installs the systemd units and
-enables both services. Add `--overlay` for the 100 kHz device-tree overlay or
-`--overlay-400k` for the 400 kHz measured overlay; reboot after that so the
-bus and the I2C client are created by the device tree.
+`install.sh` builds the module and `1wirefs`, installs the systemd units
+(including `@` templates for several bridges), the udev symlink rule and
+`/etc/at32f421.conf`, and enables both services. Use `--bus N --addr 0x42` to
+select the bridge. Add `--overlay` for the Rock 3A 100 kHz overlay,
+`--overlay-400k` for the 400 kHz measured overlay, or
+`--overlay-generic --i2c-path /i2c@...` for another board; reboot after an
+overlay so the bus and client are created by the device tree.
 
 ```sh
+sudo ./scripts/install.sh --bus 3 --addr 0x42
 sudo ./scripts/install.sh --overlay-400k   # 400.0 kHz measured
+sudo systemctl enable --now at32f421-w1@3-0042.service 1wirefs@3-0042.service
 ```
 
 For development, build the two parts separately:
@@ -123,6 +132,12 @@ Kernel sysfs:
 
 ```sh
 cat /sys/bus/i2c/devices/3-0042/version
+cat /sys/bus/i2c/devices/3-0042/mode        # snapshot or w1
+cat /sys/bus/i2c/devices/3-0042/bridge_id
+cat /sys/bus/i2c/devices/3-0042/fw_version
+cat /sys/bus/i2c/devices/3-0042/caps
+cat /sys/bus/i2c/devices/3-0042/dev_max
+cat /sys/bus/i2c/devices/3-0042/raw_dev     # misc node for this bridge
 cat /sys/bus/i2c/devices/3-0042/devices
 cat /sys/bus/i2c/devices/3-0042/temps
 cat /sys/bus/i2c/devices/3-0042/scratchpads
@@ -231,18 +246,37 @@ The optional `la_capture.py` helper drives a Saleae Logic (fx2lafw) for I2C
 and 1-Wire captures. See [`tests/hil/README.md`](tests/hil/README.md) and the
 latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md).
 
+## Bridge identity, capabilities and modes
+
+Firmware with the bank-3 info page reports its bridge id, firmware version
+and capability bitmap.  Older firmware has no info page; the driver logs a
+legacy notice and assumes the AT32F421 map-v8 defaults.  Unsupported sysfs
+attributes are hidden and unsupported ioctls return `-EOPNOTSUPP`.  A
+`1wirefs` tree exposes `id`, `family` and `rom` for every ROM family, even
+when no specialised files are available.
+
+By default the driver runs in **snapshot** mode: the bridge manager performs
+conversions and publishes the map.  With `w1_master=1` or the device-tree
+property `a5021,w1-master;` it pauses the manager and registers a mainline
+`w1_bus_master`, so `/sys/bus/w1/devices` and standard slaves such as
+`w1_therm`, `w1_ds2431` and `w1_ds2413` own the bus.  The two modes are
+mutually exclusive; `mode` reports the active one.
+
 ## Limitations
 
-- The driver reads the bridge's published snapshot. A generic
-  `w1_bus_master` is not enabled: parasite-powered DS18B20 scratchpad reads
-  are marginal at probe time, while the bridge already performs conversions.
-- DS2431 writes go through the firmware manager and the raw
+- In snapshot mode the driver reads the bridge's published map.  The
+  mainline `w1_bus_master` path is opt-in (`w1_master=1`): per-operation I2C
+  round trips make it slower than the autonomous manager, so snapshot mode
+  remains the default.
+- In snapshot mode DS2431 writes go through the firmware manager and the raw
   `AT32_IOC_DS2431_WRITE` ioctl.  They are verified on the bench; the first
   write after boot can take several seconds while the manager reaches its
   idle window.
-- 400 kHz mode measures 400.0 kHz on the wire with the 440 kHz DT request.
-  The driver reads registers with separate write and read transfers because
-  the RK3x combined mode corrupts the last data bits at this speed.
+- 400 kHz mode measures 400.0 kHz on the wire with the board-specific DT
+  request.  The RK3x combined transfer corrupts the last data bits at this
+  speed; the driver detects `rockchip,rk3x-i2c` and uses split transfers
+  automatically (`split_xfer=1|0` and `settle_us=N` override it, or the DT
+  properties `a5021,split-transfers` / `a5021,post-stop-us`).
 - The DS2413 `state` file reports the raw hardware byte; on the bench the
   latch values 0..3 map to `0xf0`, `0xd2`, `0x78`, `0x5a`.  `latches` and
   `pins` decode that byte into normal 0..3 values.
@@ -256,10 +290,10 @@ latest results in [`docs/hil-results-20261206.md`](docs/hil-results-20261206.md)
 
 Hardware, firmware and bench tools live in
 [`a5021/at32f421-1wire`](https://github.com/a5021/at32f421-1wire).
-This driver targets firmware `main` (register map `0x08`).  The bank-2
-scratchpad cache and `scratchpads` attribute require a firmware build with
-the scratchpad bank; older `v0.8.4` firmware still works for temperatures,
-EEPROM and PIO.
+This driver targets firmware `main` (register map `0x08`, bank-3 info page
+optional).  The bank-2 scratchpad cache and `scratchpads` attribute require
+a firmware build with the scratchpad bank; older `v0.8.4` firmware still
+works for temperatures, EEPROM and PIO.
 
 ## License
 

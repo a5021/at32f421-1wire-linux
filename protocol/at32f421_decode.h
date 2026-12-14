@@ -160,6 +160,47 @@ static inline bool at32_temp_mc(int16_t raw, long *mc)
 	return true;
 }
 
+struct at32_info {
+	uint8_t version;
+	uint8_t bridge_id;
+	uint8_t fw_major;
+	uint8_t fw_minor;
+	uint8_t fw_patch;
+	uint32_t caps;
+	uint8_t max_devices;
+	uint8_t raw_tx_max;
+	uint8_t raw_rx_max;
+	uint8_t map_version;
+};
+
+/* Parse and validate the bank-3 identity/capability page. */
+static inline bool at32_info_parse(const uint8_t *page, struct at32_info *out)
+{
+	uint16_t stored;
+
+	if (page[REG_INFO_MAGIC] != REG_INFO_MAGIC_VALUE ||
+	    page[REG_INFO_VERSION] != REG_INFO_VERSION_VALUE)
+		return false;
+	stored = (uint16_t)(page[REG_INFO_CRC_L] |
+			    ((uint16_t)page[REG_INFO_CRC_H] << 8));
+	if (at32_crc16_plain(page, REG_INFO_CRC_OFFSET) != stored)
+		return false;
+	out->version = page[REG_INFO_VERSION];
+	out->bridge_id = page[REG_INFO_BRIDGE_ID];
+	out->fw_major = page[REG_INFO_FW_MAJOR];
+	out->fw_minor = page[REG_INFO_FW_MINOR];
+	out->fw_patch = page[REG_INFO_FW_PATCH];
+	out->caps = (uint32_t)page[REG_INFO_CAPS] |
+		    ((uint32_t)page[REG_INFO_CAPS + 1u] << 8) |
+		    ((uint32_t)page[REG_INFO_CAPS + 2u] << 16) |
+		    ((uint32_t)page[REG_INFO_CAPS + 3u] << 24);
+	out->max_devices = page[REG_INFO_DEV_MAX];
+	out->raw_tx_max = page[REG_INFO_RAW_TX_MAX];
+	out->raw_rx_max = page[REG_INFO_RAW_RX_MAX];
+	out->map_version = page[REG_INFO_MAP_VERSION];
+	return true;
+}
+
 /* Decode the first eight bytes of a DS18B20 scratchpad and verify its CRC. */
 static inline void at32_scratch_decode(const uint8_t *sp,
 				       struct at32_scratch_info *out)

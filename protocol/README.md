@@ -24,18 +24,39 @@ either checked-in form is stale.
 ## Version compatibility
 
 `BRIDGE_MAP_VERSION` (firmware name) and `AT32_MAP_VERSION` (Linux name) are
-the register-map ABI version.  Consumers accept a map whose `REG_VERSION` is
-greater than or equal to the version they were compiled against:
+the register-map ABI version this build speaks; `AT32_MAP_VERSION_MIN` is the
+oldest map version a consumer still accepts:
 
 ```c
 static inline bool at32_map_version_compatible(uint8_t version)
 {
-    return version >= AT32_MAP_VERSION;
+    return version >= AT32_MAP_VERSION_MIN;
 }
 ```
 
 This is a **minimum-version** policy: a newer map may add fields that older
-consumers ignore, but an older map is rejected.
+consumers ignore, but a map older than the supported minimum is rejected.
+Capabilities are negotiated separately through the bank-3 info page so a
+consumer does not have to infer them from the map version.
+
+## Bank 3: identity and capabilities
+
+Bank 3 is a read-only 18-byte page selected by writing `REG_BANK = 3`.
+It has its own magic (`REG_INFO_MAGIC_VALUE`), page version
+(`REG_INFO_VERSION_VALUE`) and CRC-16/CCITT-FALSE over the first 16 bytes
+(`REG_INFO_CRC_L/H`).  The main map v8 layout, its CRC and its version are
+unchanged.
+
+Fields: `REG_INFO_BRIDGE_ID`, firmware major/minor/patch, 32-bit little-endian
+`REG_INFO_CAPS` (`AT32_CAP_*` bits), `REG_INFO_DEV_MAX`,
+`REG_INFO_RAW_TX_MAX`, `REG_INFO_RAW_RX_MAX` and `REG_INFO_MAP_VERSION`.
+
+Older firmware clamps any `REG_BANK` value above 2 to bank 0, so reading
+offset 0 of the "info bank" returns `REG_MAGIC_VALUE` (0x5A) rather than
+`REG_INFO_MAGIC_VALUE` (0xB3).  A consumer treats a missing or invalid info
+page as legacy AT32F421 map-v8 defaults.  A new consumer therefore works with
+old firmware, and an old consumer continues to work with new firmware because
+the main map did not change.
 
 Bump the version when a change removes, renames, moves, reinterprets or
 changes the width of an existing field, changes the meaning of a status,

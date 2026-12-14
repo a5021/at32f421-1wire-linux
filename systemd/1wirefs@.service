@@ -1,0 +1,18 @@
+[Unit]
+Description=1-Wire filesystem for bridge %i (/run/1wire-%i)
+After=at32f421-w1@%i.service
+Requires=at32f421-w1@%i.service
+
+[Service]
+Type=simple
+ExecStartPre=-/bin/sh -c 'grep -q " /run/1wire-%i " /proc/mounts && fusermount3 -uz /run/1wire-%i || true'
+ExecStartPre=/bin/mkdir -p /run/1wire-%i
+ExecStart=/bin/sh -c 'inst=%i; bus=$${inst%%-*}; addr=0x$${inst#*-}; exec /usr/local/sbin/1wirefs --bus $$bus --addr $$addr --mount /run/1wire-%i --foreground --allow-other'
+ExecStopPost=-/bin/sh -c 'grep -q " /run/1wire-%i " /proc/mounts && fusermount3 -uz /run/1wire-%i || true'
+Restart=on-failure
+RestartSec=2
+StartLimitIntervalSec=30
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target

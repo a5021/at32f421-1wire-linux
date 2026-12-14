@@ -5,6 +5,7 @@ Wants=at32f421-w1.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/at32f421.conf
 ExecStart=/usr/local/sbin/at32f421-metrics.py 5
 Restart=always
 RestartSec=2

@@ -18,7 +18,8 @@ FUSE = (ROOT / "fuse" / "src" / "1wirefs.c").read_text()
 class VersionPolicyTests(unittest.TestCase):
     def test_header_exposes_the_compatibility_helper(self):
         self.assertIn("at32_map_version_compatible", REGS)
-        self.assertIn("version >= AT32_MAP_VERSION", REGS)
+        self.assertIn("version >= AT32_MAP_VERSION_MIN", REGS)
+        self.assertIn("AT32_MAP_VERSION_MIN", REGS)
 
     def test_driver_uses_the_shared_helper(self):
         self.assertIn("at32_map_version_compatible", DRIVER)
@@ -63,8 +64,9 @@ class LifetimeContractTests(unittest.TestCase):
 
 class SysfsContractTests(unittest.TestCase):
     def test_expected_attributes_exist(self):
-        for attr in ("version", "devices", "temps", "scratchpads", "health",
-                     "speed", "rtc", "selected", "pio",
+        for attr in ("version", "bridge_id", "fw_version", "caps",
+                     "dev_max", "devices", "temps", "scratchpads", "health",
+                     "speed", "rtc", "selected", "pio", "raw_dev",
                      "rescan", "reset", "clear", "fault"):
             self.assertRegex(DRIVER, r"DEVICE_ATTR_\w+\(%s\)" % attr)
 
@@ -129,6 +131,45 @@ class DecodeContractTests(unittest.TestCase):
         self.assertIn("at32_crc16_plain", DECODE)
         self.assertIn("0xFFFF", DECODE)
         self.assertIn("0x1021", DECODE)
+
+
+class PortabilityContractTests(unittest.TestCase):
+    def test_adapter_quirks(self):
+        self.assertIn("a5021,split-transfers", DRIVER)
+        self.assertIn("a5021,post-stop-us", DRIVER)
+        self.assertIn("rockchip,rk3x-i2c", DRIVER)
+        self.assertIn("module_param(split_xfer", DRIVER)
+
+    def test_multi_instance_has_no_global_bridge_pointer(self):
+        self.assertNotIn("g_at32", DRIVER)
+        self.assertIn("xa_load(&at32_raw_xa, iminor(inode))", DRIVER)
+        self.assertIn("xa_store(&at32_raw_xa", DRIVER)
+        self.assertIn("xa_erase(&at32_raw_xa", DRIVER)
+        self.assertIn("at32f421_raw%d", DRIVER)
+        self.assertIn("DEVICE_ATTR_RO(raw_dev)", DRIVER)
+
+    def test_generic_compatible_with_fallback(self):
+        self.assertIn('"a5021,1wire-bridge"', DRIVER)
+        self.assertIn('"a5021,at32f421-1wire"', DRIVER)
+
+    def test_info_page_and_capability_gating(self):
+        self.assertIn("at32_info_parse", DRIVER)
+        self.assertIn("AT32_BANK_INFO", DRIVER)
+        self.assertIn("AT32_CAP_SCRATCHPAD_BANK", DRIVER)
+        self.assertIn("at32_attr_is_visible", DRIVER)
+
+    def test_fuse_discovers_per_instance_raw_device(self):
+        self.assertIn("--raw-dev", FUSE)
+        self.assertIn("raw_dev", FUSE)
+
+    def test_w1_master_mode(self):
+        self.assertIn("a5021,w1-master", DRIVER)
+        self.assertIn("module_param(w1_master", DRIVER)
+        self.assertIn("w1_add_master_device", DRIVER)
+        self.assertIn("w1_remove_master_device", DRIVER)
+        self.assertIn("w1_bus_master", DRIVER)
+        self.assertIn("at32_w1_set_pullup_cb", DRIVER)
+        self.assertIn("at32_set_paused", DRIVER)
 
 
 class CacheContractTests(unittest.TestCase):
