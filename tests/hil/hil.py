@@ -1225,13 +1225,52 @@ def failed_units():
     return len([l for l in p.stdout.splitlines() if l.strip()])
 
 
+def suite_w1(s):
+    """Mainline w1 bus master mode (start the module with w1_master=1)."""
+    def w10():
+        mode = ""
+        try:
+            with open(SYSFS + "/mode") as fh:
+                mode = fh.read().strip()
+        except OSError:
+            pass
+        return mode == "w1", "mode=%r" % mode
+    s.run("W10", "w1-master mode active", w10)
+
+    def w11():
+        devs = sorted(glob.glob("/sys/bus/w1/devices/28-*"))
+        return bool(devs), "ds18b20=%s" % [os.path.basename(d) for d in devs]
+    s.run("W11", "mainline DS18B20 discovered", w11)
+
+    def w12():
+        devs = sorted(glob.glob("/sys/bus/w1/devices/28-*"))
+        vals = []
+        for d in devs:
+            for name in ("temperature", "w1_slave"):
+                path = os.path.join(d, name)
+                if os.path.exists(path):
+                    with open(path) as fh:
+                        vals.append((name, fh.read().strip().splitlines()[-1]))
+                    break
+        ok = bool(vals) and all(("t=" in v) or v.lstrip("-").isdigit()
+                                for _, v in vals)
+        return ok, str(vals[:3])
+    s.run("W12", "DS18B20 readable via w1 core", w12)
+
+    def w13():
+        devs = sorted(glob.glob("/sys/bus/w1/devices/3a-*") +
+                      glob.glob("/sys/bus/w1/devices/2d-*"))
+        return bool(devs), "devices=%s" % [os.path.basename(d) for d in devs]
+    s.run("W13", "w1 family drivers bound", w13)
+
+
 # ---------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("modes", nargs="*", default=["all"],
                     choices=["all", "direct", "driver", "fuse", "lifecycle",
-                             "fault", "soak"])
+                             "fault", "soak", "w1"])
     ap.add_argument("--minutes", type=int, default=20)
     ap.add_argument("--json", default="")
     ap.add_argument("--seed", type=int, default=1)
@@ -1271,6 +1310,8 @@ def main():
             suite_fuse(s)
         elif mode == "lifecycle":
             suite_lifecycle(s)
+        elif mode == "w1":
+            suite_w1(s)
         suites.append(s)
 
     total = sum(len(s.results) for s in suites)
