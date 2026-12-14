@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-14
+
+### Board, adapter and bridge portability
+- Adapter quirks: split write/read transfers and post-STOP delay are
+  auto-selected for `rockchip,rk3x-i2c`, overridable by DT
+  (`a5021,split-transfers`, `a5021,post-stop-us`) or module parameters
+  (`split_xfer`, `settle_us`).
+- Multiple bridges can coexist: the misc device is per-instance
+  (`at32f421_raw0`, ...), mapped by minor in an xarray, and `1wirefs`
+  discovers it through the new sysfs `raw_dev` attribute or `--raw-dev`.
+- Generic compatible string `a5021,1wire-bridge` with the old
+  `a5021,at32f421-1wire` kept as fallback.
+- Bank-3 identity/capability page support: driver exposes `mode`,
+  `bridge_id`, `fw_version`, `caps`, `dev_max`; unsupported attributes are
+  hidden and capability-dependent ioctls return `-EOPNOTSUPP`.  Legacy
+  firmware without the info page still probes with map-v8 defaults.
+- `1wirefs` exposes `id`, `family` and `rom` for every ROM family; unknown
+  families no longer disappear.  Install script gained `--bus/--addr`,
+  `--overlay-generic/--i2c-path`, udev rule, config file and systemd
+  template units; helper wrappers read `/etc/at32f421.conf`.
+- Mainline w1 mode: `w1_master=1` or DT `a5021,w1-master;` pauses the bridge
+  manager and registers a `w1_bus_master` (touch/reset/block/triplet/
+  strong-pull-up), enabling `/sys/bus/w1/devices`, `w1_therm`, `w1_ds2431`
+  and `w1_ds2413`.  Snapshot mode remains the default.
+- Firmware counterpart (`673a4c6`, `66b9f6e`, `936f854`): bank-3 info page,
+  paused raw requests skip the 200 ms service delay, and raw NO_RESET writes
+  honour the strong pull-up.
+- Tests: 98 Linux host tests, firmware host suite (1075 checks) and decode
+  test (87 checks), module builds on the bench kernel 6.18.65 with
+  CONFIG_W1=m.  HIL gained an opt-in `w1` suite.
+
 ## 2026-12-08
 
 ### Reproducible protocol CI
