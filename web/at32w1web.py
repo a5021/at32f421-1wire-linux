@@ -22,6 +22,20 @@ FAMILY_DS18B20 = 0x28
 FAMILY_DS2431 = 0x2D
 FAMILY_DS2413 = 0x3A
 
+# Capability bits from protocol/at32f421_regs.h (REG_INFO_CAPS).
+CAP_RAW_MAILBOX = 0x001
+CAP_STRONG_PULLUP = 0x002
+CAP_PARASITE = 0x004
+CAP_SCRATCHPAD_BANK = 0x008
+CAP_RTC = 0x010
+CAP_EEPROM_WRITE = 0x020
+CAP_PIO = 0x040
+CAP_SEARCH = 0x080
+CAP_TOUCH = 0x100
+CAP_400K = 0x200
+CAP_W1_MASTER = 0x400
+CAP_FAULT_INJECT = 0x800
+
 # ---- ctypes ABI mirror of protocol/at32f421_ioctl.h ----
 class RawReq(ctypes.Structure):
     _fields_ = [
@@ -130,6 +144,24 @@ def read_bridge_info():
         except ValueError:
             pass
     return info
+
+def bridge_caps_value():
+    info = read_bridge_info()
+    caps = info.get("caps_value")
+    return caps if isinstance(caps, int) else None
+
+
+def has_cap(bit):
+    """True when the bridge advertises the capability (legacy = all allowed)."""
+    caps = bridge_caps_value()
+    return caps is None or bool(caps & bit)
+
+
+def snapshot_mode():
+    """False while the driver runs in mainline w1-master mode."""
+    mode = read_text(os.path.join(BRIDGE, "mode"))
+    return mode is None or mode.strip() != "w1"
+
 
 def read_map():
     p = os.path.join(BRIDGE, "raw")
@@ -605,19 +637,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fields = [{"off": i, "name": REG_NAMES.get(i), "value": m[i]} for i in range(MAP_SIZE)]
             self._json(200, {"data": list(m), "fields": fields}); return
         if path == "/api/mailbox":
+            if not snapshot_mode():
+                self._json(503, {"error": "not available in w1-master mode"}); return
             b = read_mailbox()
             if b is None:
                 self._json(503, {"error": "mailbox unavailable"}); return
             self._json(200, {"data": list(b)}); return
         if path == "/api/eeprom":
+            if not snapshot_mode():
+                self._json(503, {"error": "not available in w1-master mode"}); return
             b = read_eeprom()
             if b is None:
                 self._json(503, {"error": "eeprom unavailable"}); return
             import hashlib
             self._json(200, {"data": list(b), "md5": hashlib.md5(b).hexdigest()}); return
         if path == "/api/ds18b20":
+            if not snapshot_mode():
+                self._json(503, {"error": "not available in w1-master mode"}); return
             self._json(200, ds18b20_snapshot()); return
         if path == "/api/pio":
+            if not snapshot_mode():
+                self._json(503, {"error": "not available in w1-master mode"}); return
             raw, text = read_pio()
             latches, pins = decode_latches(raw)
             self._json(200, {"raw": raw, "text": text, "latches": latches, "pins": pins}); return
@@ -694,6 +734,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _post(self, path, body):
         global _STATUS_CACHE
 
+        def need(bit):
+            if has_cap(bit):
+                return True
+            self._json(501, {"error": "not supported by this bridge"})
+            return False
+
+        def need_snapshot():
+            if snapshot_mode():
+                return True
+            self._json(503, {"error": "not available in w1-master mode"})
+            return False
+
         def num(key, lo, hi, default=None):
             if key not in body:
                 if default is not None:
@@ -708,15 +760,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             v = num("value", 100, 400)
             if v not in (100, 400):
                 raise ValueError("speed must be 100 or 400")
+            if v == 400 and not need(CAP_400K):
+                return
             with open(os.path.join(BRIDGE, "speed"), "w") as f:
                 f.write("1" if v == 400 else "0")
             self._json(200, {"ok": True, "speed": v}); return
         if path == "/api/rtc":
             v = num("value", 0, 0xFFFFFFFF)
+            if not need(CAP_RTC):
+                return
             with open(os.path.join(BRIDGE, "rtc"), "w") as f:
                 f.write(str(v))
             self._json(200, {"ok": True}); return
         if path == "/api/rescan":
+            if not need(CAP_SEARCH) or not need_snapshot():
+                return
             with open(os.path.join(BRIDGE, "rescan"), "w") as f:
                 f.write("1")
             self._json(200, {"ok": True}); return
@@ -725,17 +783,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f.write("1")
             self._json(200, {"ok": True}); return
         if path == "/api/clear":
+            if not need_snapshot():
+                return
             with open(os.path.join(BRIDGE, "clear"), "w") as f:
                 f.write("1")
             self._json(200, {"ok": True}); return
         if path == "/api/pio":
             v = num("value", 0, 3)
+            if not need(CAP_PIO) or not need_snapshot():
+                return
             ioctl_ds2413_write(v)
             global LAST_PIO
             LAST_PIO = v
             _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/ds18b20/refresh":
+            if not need(CAP_RAW_MAILBOX) or not need_snapshot():
+                return
             self._json(200, ds18b20_snapshot()); return
         if path == "/api/ds18b20/write":
             rom_hex = str(body.get("rom", "")).replace("-", "").replace(":", "")
@@ -747,6 +811,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(400, {"error": "bad rom"}); return
             if rom[0] != FAMILY_DS18B20:
                 self._json(400, {"error": "not a DS18B20"}); return
+            if not need(CAP_RAW_MAILBOX) or not need_snapshot():
+                return
             try:
                 th = int(body.get("th"))
                 tl = int(body.get("tl"))
@@ -784,11 +850,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = body.get("data", [])
             if not isinstance(data, list) or len(data) != 8:
                 raise ValueError("data must be a list of 8 bytes")
+            if not need(CAP_EEPROM_WRITE) or not need_snapshot():
+                return
             write_eeprom(block, [int(x) & 0xFF for x in data])
             _STATUS_CACHE = (0.0, None)
             self._json(200, {"ok": True}); return
         if path == "/api/fault":
             code = num("code", 1, 10)
+            if not need(CAP_FAULT_INJECT) or not need_snapshot():
+                return
             with open(os.path.join(BRIDGE, "fault"), "w") as f:
                 f.write(str(code))
             _STATUS_CACHE = (0.0, None)
@@ -800,6 +870,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             tx = body.get("tx", [])
             if not isinstance(tx, list) or len(tx) > 20:
                 raise ValueError("tx must be a list of at most 20 bytes")
+            if not need(CAP_RAW_MAILBOX) or not need_snapshot():
+                return
             r = ioctl_raw(ctrl, [int(x) & 0xFF for x in tx], rx_len, pullup)
             self._json(200, r); return
         if path == "/api/services":

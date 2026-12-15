@@ -7,6 +7,7 @@ import json
 import pathlib
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -51,6 +52,30 @@ class AbiTests(unittest.TestCase):
         self.assertFalse(web.decode_scratchpad(bytes(bad))["crc_ok"])
 
 
+class CapabilityTests(unittest.TestCase):
+    def test_capability_bits_match_manifest(self):
+        manifest = json.loads((ROOT / "protocol" / "at32f421_manifest.json").read_text())
+        constants = manifest["constants"]
+        names = ("RAW_MAILBOX", "STRONG_PULLUP", "PARASITE", "SCRATCHPAD_BANK",
+                 "RTC", "EEPROM_WRITE", "PIO", "SEARCH", "TOUCH", "400K",
+                 "W1_MASTER", "FAULT_INJECT")
+        for name in names:
+            self.assertEqual(getattr(web, "CAP_" + name),
+                             constants["AT32_CAP_" + name], name)
+
+    def test_legacy_bridge_allows_all_caps(self):
+        with mock.patch.object(web, "read_bridge_info", return_value={}):
+            self.assertTrue(web.has_cap(web.CAP_RTC))
+            self.assertTrue(web.has_cap(web.CAP_PIO))
+
+    def test_bridge_caps_gate_features(self):
+        with mock.patch.object(web, "read_bridge_info",
+                               return_value={"caps_value": web.CAP_RTC}):
+            self.assertTrue(web.has_cap(web.CAP_RTC))
+            self.assertFalse(web.has_cap(web.CAP_PIO))
+            self.assertFalse(web.has_cap(web.CAP_RAW_MAILBOX))
+
+
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -93,6 +118,35 @@ class HttpTests(unittest.TestCase):
                                  {"Content-Type": "application/json",
                                   "Origin": "http://evil.example"})
         self.assertEqual(code, 403)
+
+    def test_w1_mode_blocks_snapshot_endpoints(self):
+        headers = {"Content-Type": "application/json"}
+        with mock.patch.object(web, "snapshot_mode", return_value=False):
+            code, body, _ = self.req("/api/pio")
+            self.assertEqual(code, 503)
+            self.assertIn("w1-master", json.loads(body)["error"])
+            code, body, _ = self.req("/api/raw", {"ctrl": 0, "tx": [], "rx_len": 0},
+                                     headers)
+            self.assertEqual(code, 503)
+            self.assertIn("w1-master", json.loads(body)["error"])
+
+    def test_unsupported_capability_returns_501(self):
+        headers = {"Content-Type": "application/json"}
+        with mock.patch.object(web, "has_cap", return_value=False):
+            for path, body in (
+                    ("/api/rtc", {"value": 123}),
+                    ("/api/rescan", {}),
+                    ("/api/pio", {"value": 1}),
+                    ("/api/raw", {"ctrl": 0, "tx": [], "rx_len": 0}),
+                    ("/api/fault", {"code": 1}),
+                    ("/api/eeprom/write", {"block": 0, "data": [0] * 8}),
+                    ("/api/speed", {"value": 400})):
+                code, raw, _ = self.req(path, body, headers)
+                self.assertEqual(code, 501, path)
+                self.assertIn("not supported", json.loads(raw)["error"])
+            # Input validation still wins over the capability gate.
+            code, _, _ = self.req("/api/speed", {"value": "abc"}, headers)
+            self.assertEqual(code, 400)
 
 if __name__ == "__main__":
     unittest.main()

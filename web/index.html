@@ -15,6 +15,7 @@ header .pill{padding:2px 8px;border-radius:10px;background:#1f2a36;font-size:11p
 .tab.active{background:#121821;color:#7dd3fc;border-color:#2a3a4a}
 main{padding:12px 16px}
 section{display:none} section.active{display:block}
+.cap-hidden{display:none!important}
 .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 .card{background:#121821;border:1px solid #1f2a36;border-radius:8px;padding:10px;min-width:0}
 .card h3{margin:0 0 8px;font-size:12px;color:#7dd3fc;text-transform:uppercase;letter-spacing:.5px}
@@ -128,6 +129,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
   <h1>AT32F421 1-Wire Console</h1>
   <span class="pill" id="conn">connecting…</span>
   <span class="pill" id="overlay">overlay: ?</span>
+  <span class="pill" id="modepill">mode: ?</span>
   <span class="pill" id="speedpill">speed: ?</span>
   <span class="pill" id="healthpill">health: ?</span>
   <a class="pill" id="netdatalink" href="#" target="_blank" rel="noopener">netdata</a>
@@ -135,13 +137,13 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 </header>
 <div class="tabs">
   <div class="tab active" data-tab="overview">Overview</div>
-  <div class="tab" data-tab="sensors">Sensors</div>
+  <div class="tab" data-tab="sensors" data-snapshot-only>Sensors</div>
   <div class="tab" data-tab="map">Registers</div>
-  <div class="tab" data-tab="mailbox">Mailbox</div>
-  <div class="tab" data-tab="eeprom">EEPROM</div>
-  <div class="tab" data-tab="ds18b20">DS18B20</div>
-  <div class="tab" data-tab="pio">DS2413</div>
-  <div class="tab" data-tab="raw">Raw TX</div>
+  <div class="tab" data-tab="mailbox" data-cap="RAW_MAILBOX" data-snapshot-only>Mailbox</div>
+  <div class="tab" data-tab="eeprom" data-cap="RAW_MAILBOX" data-snapshot-only>EEPROM</div>
+  <div class="tab" data-tab="ds18b20" data-cap="RAW_MAILBOX" data-snapshot-only>DS18B20</div>
+  <div class="tab" data-tab="pio" data-cap="PIO" data-snapshot-only>DS2413</div>
+  <div class="tab" data-tab="raw" data-cap="RAW_MAILBOX FAULT_INJECT" data-snapshot-only>Raw TX</div>
   <div class="tab" data-tab="diag">Diagnostics</div>
   <div class="tab" data-tab="system">System</div>
 </div>
@@ -152,6 +154,11 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <h3>Bridge</h3>
       <div class="kv">
         <div class="k">version</div><div class="v" id="ver">-</div>
+        <div class="k">mode</div><div class="v" id="mode">-</div>
+        <div class="k">bridge id</div><div class="v" id="bridgeid">-</div>
+        <div class="k">firmware</div><div class="v" id="fwver">-</div>
+        <div class="k">caps</div><div class="v" id="caps">-</div>
+        <div class="k">raw dev</div><div class="v" id="rawdev">-</div>
         <div class="k">devices</div><div class="v" id="devs">-</div>
         <div class="k">health</div><div class="v" id="health">-</div>
         <div class="k">err_bus</div><div class="v" id="errbus">-</div>
@@ -168,20 +175,20 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     <div class="card">
       <h3>Controls</h3>
       <div class="row">
-        <button onclick="post('/api/speed',{value:400})">Speed 400</button>
+        <button data-cap="K400" onclick="post('/api/speed',{value:400})">Speed 400</button>
         <button onclick="post('/api/speed',{value:100})">Speed 100</button>
-        <button onclick="post('/api/rescan')">Rescan</button>
-        <button onclick="post('/api/clear')">Clear counters</button>
+        <button data-cap="SEARCH" data-snapshot-only onclick="post('/api/rescan')">Rescan</button>
+        <button data-snapshot-only onclick="post('/api/clear')">Clear counters</button>
       </div>
       <div class="row">
         <button class="danger" onclick="if(confirm('Reset bridge?'))post('/api/reset')">Reset bridge</button>
       </div>
-      <div class="row">
+      <div class="row" data-cap="RTC">
         <label>RTC epoch <input id="rtcval" size="12"></label>
         <button onclick="post('/api/rtc',{value:+document.getElementById('rtcval').value})">Set</button>
         <button onclick="document.getElementById('rtcval').value=Math.floor(Date.now()/1000)">Now</button>
       </div>
-      <div class="row">
+      <div class="row" data-cap="PIO">
         <label>PIO out <input id="pioval" size="3" value="0"></label>
         <button onclick="post('/api/pio',{value:+document.getElementById('pioval').value})">Write</button>
         <button onclick="post('/api/pio',{value:0})">0</button>
@@ -198,6 +205,12 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
       <h3>Health bits</h3>
       <div id="healthbits"></div>
     </div>
+  </div>
+  <div class="card cap-hidden" id="w1warning" style="margin-top:10px;border-color:#7a5a1f">
+    <h3>Mainline w1 master mode</h3>
+    <div>The bridge manager is paused and a mainline <code>w1_bus_master</code> owns the bus.
+    Snapshot controls and raw transaction tabs are disabled to avoid racing the w1 core.
+    Use <code>/sys/bus/w1/devices/</code> and the standard w1 slave drivers.</div>
   </div>
   <div class="card" style="margin-top:10px">
     <h3>Temperature trend (last 5 min)</h3>
@@ -234,13 +247,15 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     <h3>DS2431 EEPROM (128 B)</h3>
     <div>MD5: <span id="eeprommd5">-</span></div>
     <div class="hex" id="eepromview"></div>
-    <h3 style="margin-top:10px">Write block (8 B)</h3>
-    <div class="row">
-      <label>block 0..15 <input id="eblk" size="3" value="14"></label>
-      <label>hex (16 chars) <input id="eblkdata" size="20" value="0000000000000000"></label>
-      <button onclick="writeEeprom()">Write</button>
+    <div data-cap="EEPROM_WRITE" data-snapshot-only>
+      <h3 style="margin-top:10px">Write block (8 B)</h3>
+      <div class="row">
+        <label>block 0..15 <input id="eblk" size="3" value="14"></label>
+        <label>hex (16 chars) <input id="eblkdata" size="20" value="0000000000000000"></label>
+        <button onclick="writeEeprom()">Write</button>
+      </div>
+      <small>First write after boot can take several seconds.</small>
     </div>
-    <small>First write after boot can take several seconds.</small>
   </div>
 </section>
 
@@ -300,7 +315,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 </section>
 
 <section id="raw">
-  <div class="card">
+  <div class="card" data-cap="RAW_MAILBOX">
     <h3>Raw 1-Wire transaction</h3>
     <div class="row">
       <label>ctrl (0..255) <input id="rawctrl" size="4" value="1"></label>
@@ -315,7 +330,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     </div>
     <pre id="rawresult"></pre>
   </div>
-  <div class="card">
+  <div class="card" data-cap="FAULT_INJECT" data-snapshot-only>
     <h3>Fault injection</h3>
     <div class="row">
       <button onclick="post('/api/fault',{code:1})">1</button>
@@ -338,7 +353,7 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     <h3>Event log</h3>
     <div class="row">
       <button onclick="loadEvents()">Refresh</button>
-      <button class="danger" onclick="post('/api/clear')">Clear counters+log</button>
+      <button class="danger" data-snapshot-only onclick="post('/api/clear')">Clear counters+log</button>
     </div>
     <pre id="events"></pre>
   </div>
@@ -364,17 +379,19 @@ pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 <div class="tooltip" id="tooltip"></div>
 <script>
 const tabs=document.querySelectorAll('.tab');
-tabs.forEach(t=>t.addEventListener('click',()=>{
+function showTab(t){
   tabs.forEach(x=>x.classList.remove('active'));
   t.classList.add('active');
   document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));
-  document.getElementById(t.dataset.tab).classList.add('active');
+  const sec=document.getElementById(t.dataset.tab);
+  if(sec)sec.classList.add('active');
   const bar=t.parentElement;
-  if(bar)bar.scrollTo({left:Math.max(0,t.offsetLeft-8),behavior:'smooth'});
+  if(bar&&bar.scrollTo)bar.scrollTo({left:Math.max(0,t.offsetLeft-8),behavior:'smooth'});
   refresh();
   if(t.dataset.tab==='pio')loadPio();
   if(t.dataset.tab==='sensors')loadSensors();
-}));
+}
+tabs.forEach(t=>t.addEventListener('click',()=>showTab(t)));
 async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json();console.log(url,j);refresh();return j;}catch(e){alert(e);return null;}}
 async function get(url){const r=await fetch(url);return r.json();}
 function $(id){return document.getElementById(id);}
@@ -516,9 +533,57 @@ function renderHealthBits(b){
   document.getElementById('healthbits').innerHTML=HEALTH_BITS.map(h=>'<span style="margin-right:8px;color:'+(b&h.bit?'#f87171':'#4b5563')+'">'+h.name+'</span>').join('');
 }
 
+const CAP={RAW_MAILBOX:0x1,STRONG_PULLUP:0x2,PARASITE:0x4,SCRATCHPAD_BANK:0x8,
+  RTC:0x10,EEPROM_WRITE:0x20,PIO:0x40,SEARCH:0x80,TOUCH:0x100,K400:0x200,
+  W1_MASTER:0x400,FAULT_INJECT:0x800};
+const LEGACY_CAPS=CAP.RAW_MAILBOX|CAP.STRONG_PULLUP|CAP.PARASITE|
+  CAP.SCRATCHPAD_BANK|CAP.RTC|CAP.EEPROM_WRITE|CAP.PIO|CAP.SEARCH|
+  CAP.TOUCH|CAP.K400|CAP.FAULT_INJECT;
+let bridgeCaps=LEGACY_CAPS;
+let bridgeMode='snapshot';
+function hasCap(bit){return (bridgeCaps & bit)!==0;}
+function parseCapList(text){
+  return String(text||'').trim().split(/\s+/).map(n=>CAP[n]).filter(v=>v!==undefined);
+}
+function applyCapabilities(){
+  const w1=bridgeMode==='w1';
+  document.querySelectorAll('[data-cap]').forEach(el=>{
+    const bits=parseCapList(el.dataset.cap);
+    const ok=!bits.length || bits.some(b=>hasCap(b));
+    const snapOnly=!!(el.hasAttribute && el.hasAttribute('data-snapshot-only'));
+    el.classList.toggle('cap-hidden',!ok || (w1 && snapOnly));
+  });
+  document.querySelectorAll('[data-snapshot-only]').forEach(el=>{
+    if(!el.hasAttribute || !el.hasAttribute('data-cap')){
+      el.classList.toggle('cap-hidden',w1);
+    }
+  });
+  const warn=document.getElementById('w1warning');
+  if(warn)warn.classList.toggle('cap-hidden',!w1);
+  const active=tabs && tabs.length ? Array.from(tabs).find(t=>t.classList.contains('active')) : null;
+  if(active && active.classList.contains('cap-hidden') && tabs.length){
+    const ov=Array.from(tabs).find(t=>t.dataset.tab==='overview');
+    if(ov)showTab(ov);
+  }
+}
 function renderStatus(s){
   setText('conn','live');
   setText('ver',s.version);
+  const b=s.bridge||{};
+  bridgeMode=b.mode||'snapshot';
+  if(b.caps_value!==undefined && b.caps_value!==null){
+    const cv=(typeof b.caps_value==='number')?b.caps_value:parseInt(b.caps_value,0);
+    bridgeCaps=isNaN(cv)?LEGACY_CAPS:cv;
+  }else{
+    bridgeCaps=LEGACY_CAPS;
+  }
+  setText('modepill','mode: '+bridgeMode);
+  setText('mode',bridgeMode);
+  setText('bridgeid',(b.bridge_id!==undefined&&b.bridge_id!==null)?b.bridge_id:'-');
+  setText('fwver',b.fw_version||'-');
+  setText('caps',b.caps||('0x'+bridgeCaps.toString(16).padStart(8,'0')));
+  setText('rawdev',b.raw_dev||'-');
+  applyCapabilities();
   setText('devs',s.devices);
   setText('health',s.health);
   setText('errbus',s.err_bus);
@@ -690,6 +755,7 @@ async function loadEeprom(){
 
 function renderDs18b20(d){
   lastDs18=d;
+  const canWrite=hasCap(CAP.RAW_MAILBOX) && bridgeMode!=='w1';
   setText('ds18status',d.refreshing?'refreshing…':(d.ts?('updated '+new Date(d.ts*1000).toLocaleTimeString()):'no data'));
   const rows=(d.sensors||[]).map(s=>{
     const temp=(s.temp_mc==null)?'—':(s.temp_mc/1000).toFixed(2);
@@ -705,13 +771,17 @@ function renderDs18b20(d){
       '<td>'+s.rom+'</td>'+
       '<td>'+temp+'</td>'+
       '<td>'+st+'</td>'+
-      '<td><input class="dsin" data-rom="'+s.rom+'" data-field="th" size="4" value="'+sp.th+'"></td>'+
-      '<td><input class="dsin" data-rom="'+s.rom+'" data-field="tl" size="4" value="'+sp.tl+'"></td>'+
-      '<td><select class="dsres" data-rom="'+s.rom+'" onchange="syncRes(this)">'+opts+'</select></td>'+
-      '<td><input class="dsin ds cfg" data-rom="'+s.rom+'" data-field="cfg" size="6" value="'+cfg+'" readonly></td>'+
+      (canWrite?'<td><input class="dsin" data-rom="'+s.rom+'" data-field="th" size="4" value="'+sp.th+'"></td>':
+        '<td>'+sp.th+'</td>')+
+      (canWrite?'<td><input class="dsin" data-rom="'+s.rom+'" data-field="tl" size="4" value="'+sp.tl+'"></td>':
+        '<td>'+sp.tl+'</td>')+
+      (canWrite?'<td><select class="dsres" data-rom="'+s.rom+'" onchange="syncRes(this)">'+opts+'</select></td>':
+        '<td>'+res+'-bit</td>')+
+      (canWrite?'<td><input class="dsin ds cfg" data-rom="'+s.rom+'" data-field="cfg" size="6" value="'+cfg+'" readonly></td>':
+        '<td>'+cfg+'</td>')+
       '<td>'+crc+'</td>'+
       '<td class="rawcell">'+raw+'</td>'+
-      '<td><button onclick="saveDs18Row(\''+s.rom+'\')">Save</button></td>'+
+      (canWrite?'<td><button onclick="saveDs18Row(\''+s.rom+'\')">Save</button></td>':'<td></td>')+
       '</tr>';
   }).join('');
   document.getElementById('ds18table').innerHTML='<div class="tablewrap"><table class="dstbl"><thead><tr><th>ROM</th><th>temp °C</th><th>status</th><th>TH</th><th>TL</th><th>res</th><th>config</th><th>CRC</th><th>scratchpad</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="10" class="dim">no DS18B20 sensors</td></tr>')+'</tbody></table></div>';
@@ -725,6 +795,7 @@ function syncRes(sel){
   if(inp) inp.value='0x'+cfg.toString(16).padStart(2,'0');
 }
 async function saveDs18Row(rom){
+  if(!hasCap(CAP.RAW_MAILBOX)||bridgeMode==='w1'){setText('ds18wstatus','ERR: raw writes unavailable in this mode');return;}
   const row=document.querySelector('tr:has(input[data-rom="'+rom+'"])');
   if(!row){setText('ds18wstatus','ERR: row not found');return;}
   const th=+row.querySelector('input[data-field="th"]').value;
@@ -747,7 +818,15 @@ async function loadEvents(){try{const e=await get('/api/events');const el=docume
 async function loadDmesg(){const d=await get('/api/dmesg');setText('dmesg',d.text);}
 async function loadSystem(){const s=await get('/api/system');setText('overlay','overlay: '+(s.overlay_name||'?'));document.getElementById('systeminfo').innerHTML='<pre>'+JSON.stringify(s,null,2)+'</pre>';}
 async function runRaw(){const ctrl=+document.getElementById('rawctrl').value;const rx=+document.getElementById('rawrx').value;const pull=+document.getElementById('rawpull').value;const tx=document.getElementById('rawtx').value.trim().split(/\s+/).map(x=>parseInt(x,16));const r=await post('/api/raw',{ctrl:ctrl,tx:tx,rx_len:rx,pullup_ms:pull});setText('rawresult',JSON.stringify(r,null,2));}
-function refresh(){fetch('/api/status').then(r=>r.json()).then(s=>renderStatus(s)).catch(()=>{});loadMap();loadMailbox();loadEeprom();loadDs18b20();loadPio();loadDiag();loadEvents();loadDmesg();loadSystem();}
+function loadRawViews(){
+  const w1=bridgeMode==='w1';
+  if(hasCap(CAP.RAW_MAILBOX)&&!w1){loadMailbox();loadEeprom();loadDs18b20();}
+  if(hasCap(CAP.PIO)&&!w1)loadPio();
+}
+function refresh(){
+  fetch('/api/status').then(r=>r.json()).then(s=>{renderStatus(s);loadRawViews();}).catch(()=>{});
+  loadMap();loadDiag();loadEvents();loadDmesg();loadSystem();
+}
 const es=new EventSource('/api/stream');
 es.onmessage=e=>{try{renderStatus(JSON.parse(e.data));}catch(err){setText('conn','JS error: '+err);console.error(err);}};
 es.onerror=()=>{setText('conn','disconnected');};

@@ -19,9 +19,12 @@ AT32WEB_PORT=8080
 AT32WEB_BIND=0.0.0.0
 AT32WEB_BUS=3
 AT32WEB_ADDR=0x42
+# optional: AT32WEB_RAW=/dev/at32f421_raw0
 ```
 
 `AT32WEB_PORT2` (default `8090`) adds a second listener on the same page.
+The misc device is discovered automatically from the bridge's `raw_dev`
+sysfs attribute unless `AT32WEB_RAW` is set.
 
 ## Security
 
@@ -62,7 +65,17 @@ cannot drive the bridge through the browser.
 | POST | `/api/services` | `{"action":"restart-1wirefs"\|"reload-module"\|"reboot"}` |
 
 Invalid or out-of-range bodies return HTTP 400 with `{"error": ...}`.
-Up to four SSE clients are served concurrently; more get HTTP 503.
+POSTs for a feature the bridge's capability bitmap does not advertise return
+HTTP 501.  While the driver is in mainline w1-master mode (`mode=w1`),
+snapshot-only endpoints return HTTP 503 and the UI hides the corresponding
+tabs and controls.  Up to four SSE clients are served concurrently; more get
+HTTP 503.
+
+`/api/status` and `/api/system` include a `bridge` object with the sysfs
+identity/capability fields (`bridge_id`, `fw_version`, `caps`, `caps_value`,
+`mode`, `raw_dev`) when present.  The UI uses `caps_value` and `mode` to hide
+unsupported controls and show a warning in w1-master mode; legacy bridges
+without a caps file keep the full snapshot UI.
 
 ## Notes
 

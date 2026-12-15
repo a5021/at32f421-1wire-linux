@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15
+
+### Web capability gating
+- Web API exposes bridge capability checks: unsupported POST features return
+  HTTP 501; snapshot-only GET/POST endpoints return HTTP 503 in mainline
+  w1-master mode.
+- UI reads `bridge.caps_value`/`mode` from `/api/status`, hides unsupported
+  tabs and controls, shows bridge mode/caps/firmware/raw-device in Overview,
+  and displays a w1-master warning while hiding snapshot tabs to avoid racing
+  the w1 core.
+- Web tests grew from 13 to 20: capability bits pinned to the manifest, legacy
+  fallback, 501/503 gates, and a MiniRacer runtime test for UI hiding in w1
+  mode.
+
 ## 2026-12-14
 
 ### Board, adapter and bridge portability
