@@ -64,32 +64,24 @@ jobs:
             nohwmon) TARGET=HWMON ;;
           esac
           # Symbols that select the target force it back on in olddefconfig
-          # (e.g. BATTERY_DS2780 selects W1); disable them too, iteratively.
-          # Note: grep must start at the subdirs below; the generic headers
-          # tree is mostly symlinks and grep -r does not descend those.
+          # (e.g. BATTERY_DS2780 selects W1), and such selectors can
+          # themselves be selected; the helper computes the full closure
+          # and we disable the whole set.
           DIRS="$KDIR/drivers $KDIR/arch $KDIR/sound $KDIR/fs $KDIR/net $KDIR/kernel $KDIR/lib $KDIR/mm $KDIR/block $KDIR/crypto $KDIR/security $KDIR/virt"
-          for i in 1 2 3; do
-            "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$TARGET"
-            grep -rlE "^[[:space:]]*select[[:space:]]+${TARGET}([[:space:]]|$)" \
-              $DIRS --include='Kconfig*' 2>/dev/null |
-              while read -r k; do
-                awk -v t="$TARGET" '/^menuconfig[[:space:]]/ || /^config[[:space:]]/ {sym=$2} /^[[:space:]]*select[[:space:]]/ {if ($2==t) print sym}' "$k"
-              done | sort -u |
-              while read -r sym; do
-                echo "disabling selector $sym (selects $TARGET)"
-                "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$sym"
-              done
-            make -C "$KDIR" olddefconfig >/dev/null
-            if ! grep -qE "^CONFIG_${TARGET}=" "$KDIR/.config"; then
-              break
-            fi
+          DISABLE_LIST=$(python3 scripts/kernel-config-disable.py "$KDIR" "$TARGET")
+          echo "disabling: $DISABLE_LIST"
+          for sym in $DISABLE_LIST; do
+            "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$sym"
           done
+          make -C "$KDIR" olddefconfig >/dev/null
           if grep -qE "^CONFIG_${TARGET}=" "$KDIR/.config"; then
             echo "failed to disable $TARGET"
+            echo "== still-enabled symbols from the disable list =="
+            for sym in $DISABLE_LIST; do
+              grep -E "^CONFIG_${sym}=" "$KDIR/.config" || true
+            done
             echo "== select lines =="
             grep -rnE "^[[:space:]]*select[[:space:]]+${TARGET}([[:space:]]|$)" $DIRS --include='Kconfig*' | head -40
-            echo "== target state =="
-            grep -E "^CONFIG_${TARGET}=|^# CONFIG_${TARGET} " "$KDIR/.config" || true
             exit 1
           fi
           # The Ubuntu headers package lacks some arch generator sources
