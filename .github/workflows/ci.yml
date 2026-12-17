@@ -15,6 +15,8 @@ jobs:
           sudo apt-get install -y libfuse3-dev pkg-config
       - name: Build 1wirefs
         run: make -C fuse
+      - name: Smoke-test 1wirefs option parsing
+        run: ./fuse/1wirefs --help
 
   kernel:
     runs-on: ubuntu-latest
@@ -29,6 +31,74 @@ jobs:
           KDIR=$(ls -d /usr/src/linux-headers-*-generic 2>/dev/null | tail -1)
           echo "using $KDIR"
           make -C kernel KDIR="$KDIR"
+      - name: Check module metadata
+        run: |
+          modinfo ./kernel/at32f421_w1.ko | grep -q "^version:[[:space:]]*0.11.0$"
+          modinfo ./kernel/at32f421_w1.ko | grep -q "alias:[[:space:]]*of:N\*T\*Ca5021,1wire-bridge"
+          modinfo ./kernel/at32f421_w1.ko | grep -q "^depends:.*wire"
+
+  kernel-configs:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [now1, nohwmon]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install headers and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential linux-headers-generic flex bison bc libelf-dev
+      - name: Prepare ${{ matrix.variant }} header tree
+        run: |
+          KDIR=$(ls -d /usr/src/linux-headers-*-generic | tail -1)
+          VER=$(basename "$KDIR" | sed 's/-generic$//')
+          SRC=$(dirname "$KDIR")
+          WORK="$RUNNER_TEMP/khdr-${{ matrix.variant }}"
+          mkdir -p "$WORK"
+          cp -a "$SRC/$VER" "$SRC/$VER-generic" "$WORK/"
+          KDIR="$WORK/$VER-generic"
+          echo "KDIR=$KDIR" >> "$GITHUB_ENV"
+          case "${{ matrix.variant }}" in
+            now1) "$KDIR/scripts/config" --file "$KDIR/.config" --disable W1 ;;
+            nohwmon) "$KDIR/scripts/config" --file "$KDIR/.config" --disable HWMON ;;
+          esac
+          make -C "$KDIR" olddefconfig modules_prepare
+      - name: Build the module (${{ matrix.variant }})
+        run: make -C kernel KDIR="$KDIR"
+      - name: Check the disabled feature is gone (${{ matrix.variant }})
+        run: |
+          case "${{ matrix.variant }}" in
+            now1)
+              if modinfo ./kernel/at32f421_w1.ko | grep -q "^depends:.*wire"; then
+                echo "module still depends on the w1 core"
+                exit 1
+              fi
+              if nm -u ./kernel/at32f421_w1.ko | grep -q "w1_add_master_device"; then
+                echo "module still references the w1 core"
+                exit 1
+              fi
+              ;;
+            nohwmon)
+              if nm -u ./kernel/at32f421_w1.ko | grep -q "hwmon_device_register"; then
+                echo "module still references hwmon"
+                exit 1
+              fi
+              ;;
+          esac
+
+  systemd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install helpers and verify units
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3
+          sudo install -D -m 0755 scripts/at32f421-instantiate.sh /usr/local/sbin/at32f421-instantiate
+          sudo install -D -m 0755 scripts/at32f421-fuse.sh /usr/local/sbin/at32f421-fuse
+          sudo install -D -m 0644 systemd/at32f421-w1.service systemd/1wirefs.service systemd/at32f421-w1@.service systemd/1wirefs@.service /etc/systemd/system/
+          systemd-analyze verify at32f421-w1.service 1wirefs.service at32f421-w1@3-0042.service 1wirefs@3-0042.service
 
   python:
     runs-on: ubuntu-latest
