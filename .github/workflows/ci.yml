@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install headers and build tools
         run: |
-          sudo apt-get update
+          for i in 1 2 3; do sudo apt-get update && break; echo "apt-get update failed, retrying"; sleep 5; done
           sudo apt-get install -y build-essential linux-headers-generic flex bison bc libelf-dev
       - name: Prepare ${{ matrix.variant }} header tree
         run: |
@@ -60,13 +60,38 @@ jobs:
           KDIR="$WORK/$VER-generic"
           echo "KDIR=$KDIR" >> "$GITHUB_ENV"
           case "${{ matrix.variant }}" in
-            now1) "$KDIR/scripts/config" --file "$KDIR/.config" --disable W1 ;;
-            nohwmon) "$KDIR/scripts/config" --file "$KDIR/.config" --disable HWMON ;;
+            now1) TARGET=W1 ;;
+            nohwmon) TARGET=HWMON ;;
           esac
+          # Symbols that select the target force it back on in olddefconfig
+          # (e.g. BATTERY_DS2780 selects W1); disable them too, iteratively.
+          for i in 1 2 3; do
+            "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$TARGET"
+            grep -rlE "^[[:space:]]*select[[:space:]]+${TARGET}([[:space:]]|$)" \
+              "$KDIR/drivers" "$KDIR/arch" "$KDIR/sound" "$KDIR/fs" \
+              "$KDIR/net" "$KDIR/kernel" "$KDIR/lib" "$KDIR/mm" \
+              "$KDIR/block" "$KDIR/crypto" "$KDIR/security" "$KDIR/virt" \
+              --include='Kconfig*' 2>/dev/null |
+              while read -r k; do
+                awk -v t="$TARGET" '/^menuconfig[[:space:]]/ || /^config[[:space:]]/ {sym=$2} /^[[:space:]]*select[[:space:]]/ {if ($2==t) print sym}' "$k"
+              done | sort -u |
+              while read -r sym; do
+                echo "disabling selector $sym (selects $TARGET)"
+                "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$sym"
+              done
+            make -C "$KDIR" olddefconfig >/dev/null
+            if ! grep -qE "^CONFIG_${TARGET}=" "$KDIR/.config"; then
+              break
+            fi
+          done
+          if grep -qE "^CONFIG_${TARGET}=" "$KDIR/.config"; then
+            echo "failed to disable $TARGET"
+            exit 1
+          fi
           # The Ubuntu headers package lacks some arch generator sources
           # needed by a full modules_prepare; syncconfig is enough to
           # refresh autoconf.h for the conditional-compilation check.
-          make -C "$KDIR" olddefconfig syncconfig
+          make -C "$KDIR" syncconfig
       - name: Build the module (${{ matrix.variant }})
         run: make -C kernel KDIR="$KDIR"
       - name: Check the disabled feature is gone (${{ matrix.variant }})
@@ -104,7 +129,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install helpers and verify units
         run: |
-          sudo apt-get update
+          for i in 1 2 3; do sudo apt-get update && break; echo "apt-get update failed, retrying"; sleep 5; done
           sudo apt-get install -y fuse3
           sudo install -D -m 0755 scripts/at32f421-instantiate.sh /usr/local/sbin/at32f421-instantiate
           sudo install -D -m 0755 scripts/at32f421-fuse.sh /usr/local/sbin/at32f421-fuse
