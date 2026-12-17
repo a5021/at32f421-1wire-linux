@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-17
+
+### Host/CI test gate for the portability work
+- Stage closed without hardware (bridge not connected): Linux CI gained a
+  `kernel-configs` matrix that builds the module with `CONFIG_W1` and with
+  `CONFIG_HWMON` disabled.  Targets are disabled together with their full
+  Kconfig `select` closure (`scripts/kernel-config-disable.py`, e.g.
+  BATTERY_DS2780 selects W1), refreshed with `olddefconfig`/`syncconfig`
+  against a copied Ubuntu headers tree; assertions check the `wire`
+  dependency and hwmon/w1 core symbols are gone from the module.
+- CI also gained a `systemd` job (`systemd-analyze verify` for the units and
+  `@` templates with helpers installed), `modinfo` assertions on the normal
+  module build (version, generic compatible alias, `wire` dependency) and a
+  `1wirefs --help` smoke test.
+- Verified locally and in CI: Linux host tests (102, including new
+  selector-closure tests), kernel C host tests (87 decode + 36 ioctl), web
+  tests (20), protocol manifest cross-check against firmware `936f854`;
+  firmware host suite, ASan/UBSan suite (1088 checks) and ARM builds
+  (normal + diagnostic).
+- all GitHub Actions jobs green in both repositories at Linux `5a471c7`
+  (plus this entry) and firmware `936f854`.  Hardware HIL (driver/fuse/lifecycle/direct and
+  the opt-in `w1` suite), flashing and bench installation remain deferred
+  until the bridge is connected; no bench state was changed.
+
 ## 2026-12-15
 
 ### Web capability gating
