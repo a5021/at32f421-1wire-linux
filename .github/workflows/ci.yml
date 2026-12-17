@@ -71,6 +71,14 @@ jobs:
         run: make -C kernel KDIR="$KDIR"
       - name: Check the disabled feature is gone (${{ matrix.variant }})
         run: |
+          echo "== .config =="
+          grep -E "^CONFIG_W1|^# CONFIG_W1|^CONFIG_HWMON|^# CONFIG_HWMON" "$KDIR/.config" || true
+          echo "== autoconf.h =="
+          grep -E "CONFIG_W1|CONFIG_HWMON" "$KDIR/include/generated/autoconf.h" || true
+          echo "== auto.conf =="
+          grep -E "^CONFIG_W1|^CONFIG_HWMON" "$KDIR/include/config/auto.conf" || true
+          echo "== modinfo =="
+          modinfo ./kernel/at32f421_w1.ko | grep -E "^(depends|vermagic):" || true
           case "${{ matrix.variant }}" in
             now1)
               if modinfo ./kernel/at32f421_w1.ko | grep -q "^depends:.*wire"; then
