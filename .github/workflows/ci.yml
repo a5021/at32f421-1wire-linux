@@ -63,7 +63,10 @@ jobs:
             now1) "$KDIR/scripts/config" --file "$KDIR/.config" --disable W1 ;;
             nohwmon) "$KDIR/scripts/config" --file "$KDIR/.config" --disable HWMON ;;
           esac
-          make -C "$KDIR" olddefconfig modules_prepare
+          # The Ubuntu headers package lacks some arch generator sources
+          # needed by a full modules_prepare; syncconfig is enough to
+          # refresh autoconf.h for the conditional-compilation check.
+          make -C "$KDIR" olddefconfig syncconfig
       - name: Build the module (${{ matrix.variant }})
         run: make -C kernel KDIR="$KDIR"
       - name: Check the disabled feature is gone (${{ matrix.variant }})
