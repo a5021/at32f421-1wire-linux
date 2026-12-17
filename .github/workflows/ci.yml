@@ -68,10 +68,7 @@ jobs:
           for i in 1 2 3; do
             "$KDIR/scripts/config" --file "$KDIR/.config" --disable "$TARGET"
             grep -rlE "^[[:space:]]*select[[:space:]]+${TARGET}([[:space:]]|$)" \
-              "$KDIR/drivers" "$KDIR/arch" "$KDIR/sound" "$KDIR/fs" \
-              "$KDIR/net" "$KDIR/kernel" "$KDIR/lib" "$KDIR/mm" \
-              "$KDIR/block" "$KDIR/crypto" "$KDIR/security" "$KDIR/virt" \
-              --include='Kconfig*' 2>/dev/null |
+              "$KDIR" --include='Kconfig*' 2>/dev/null |
               while read -r k; do
                 awk -v t="$TARGET" '/^menuconfig[[:space:]]/ || /^config[[:space:]]/ {sym=$2} /^[[:space:]]*select[[:space:]]/ {if ($2==t) print sym}' "$k"
               done | sort -u |
@@ -86,6 +83,10 @@ jobs:
           done
           if grep -qE "^CONFIG_${TARGET}=" "$KDIR/.config"; then
             echo "failed to disable $TARGET"
+            echo "== select lines =="
+            grep -rnE "^[[:space:]]*select[[:space:]]+${TARGET}([[:space:]]|$)" "$KDIR" --include='Kconfig*' | head -40
+            echo "== target state =="
+            grep -E "^CONFIG_${TARGET}=|^# CONFIG_${TARGET} " "$KDIR/.config" || true
             exit 1
           fi
           # The Ubuntu headers package lacks some arch generator sources
